@@ -1,0 +1,4 @@
+2026-10-22 09:48:38 - Tentou chamar enviarEmail
+2026-10-22 09:49:28 - Tentou chamar enviarEmail
+2026-10-22 09:50:34 - Tentou chamar enviarEmail
+2026-10-22 09:50:36 - Tentou chamar enviarEmail

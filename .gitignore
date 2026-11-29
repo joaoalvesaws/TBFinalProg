@@ -1,4 +1,6 @@
 # Dados sensíveis: nunca versionar
 config/config.php
+private/firebase.json
 *.log
 .DS_Store
+

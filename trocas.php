@@ -10,6 +10,13 @@ $usuario   = exigirLogin();
 $usuarioId = (int) $usuario['id'];
 $ehLider   = (NIVEIS_PERFIL[$usuario['perfil']] ?? 0) >= NIVEIS_PERFIL['LIDER'];
 
+$diasSemanaCurtos = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+$mesesCurtos = [
+    1 => 'JAN', 2 => 'FEV', 3 => 'MAR', 4 => 'ABR',
+    5 => 'MAI', 6 => 'JUN', 7 => 'JUL', 8 => 'AGO',
+    9 => 'SET', 10 => 'OUT', 11 => 'NOV', 12 => 'DEZ'
+];
+
 // ---------------------------------------------------------------
 // Funções auxiliares
 // ---------------------------------------------------------------
@@ -545,61 +552,94 @@ if ($ehLider) {
 }
 
 $rotuloStatus = [
-    'PENDENTE'             => ['Aguardando resposta',  'warning'],
+    'PENDENTE'             => ['Aguardando resposta',  'warning text-dark'],
     'ACEITA'               => ['Troca concluída',      'success'],
     'RECUSADA'             => ['Recusada',             'secondary'],
-    'AGUARDANDO_LIDER'     => ['Aguardando o líder',   'info'],
+    'AGUARDANDO_LIDER'     => ['Aguardando o líder',   'info text-dark'],
     'APROVADA_PELO_LIDER'  => ['Aprovada pelo líder',  'success'],
     'REJEITADA_PELO_LIDER' => ['Rejeitada pelo líder', 'danger'],
 ];
 
-$titulo = 'Trocas';
+$tituloPagina = 'Trocas';
 include __DIR__ . '/includes/topo.php';
 ?>
 
-<div class="d-flex justify-content-between align-items-center mb-3">
-    <h1 class="h3 mb-0">Trocas</h1>
-    <a href="minhas_escalas.php" class="btn btn-outline-secondary btn-sm">Minhas escalas</a>
+<style>
+    .card-kosmos {
+        background: rgba(255, 255, 255, 0.98);
+        box-shadow: 0 14px 34px rgba(0, 0, 0, 0.36);
+    }
+
+    .bloco-data-troca {
+        min-width: 54px;
+        background-color: #f1f5f9;
+        border-radius: 0.65rem;
+        padding: 0.35rem 0.5rem;
+        text-align: center;
+        line-height: 1.1;
+    }
+
+    .item-pedido-troca {
+        background-color: #f8fafc;
+        border: 1px solid #e2e8f0;
+    }
+
+    .texto-vazio-estrelado {
+        color: rgba(248, 250, 252, 0.78);
+        text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9);
+    }
+</style>
+
+<!-- Cabeçalho da página -->
+<div class="mb-4">
+    <h1 class="h3 fw-bold text-white mb-1 texto-sombra-fundo">Trocas</h1>
+    <p class="text-light small mb-0 texto-sombra-fundo">
+        Solicite substituições com colegas do mesmo departamento ou responda aos pedidos recebidos.
+    </p>
 </div>
 
 <?php if ($flash): ?>
-    <div class="alert alert-<?= $flash['tipo'] === 'sucesso' ? 'success' : 'danger' ?>">
+    <div class="alert alert-<?= $flash['tipo'] === 'sucesso' ? 'success' : 'danger' ?> rounded-3 shadow-sm mb-4">
         <?= e($flash['texto']) ?>
     </div>
 <?php endif; ?>
 
+<!-- Formulário: Pedir troca (quando acessado via "Pedir troca" em Minhas Escalas) -->
 <?php if ($escalaIdForm > 0): ?>
     <?php if (!$escalaForm): ?>
-        <div class="alert alert-warning">
+        <div class="alert alert-warning rounded-3 shadow-sm mb-4">
             Esta escala não existe, não é sua ou não pode mais ser trocada.
         </div>
     <?php else: ?>
-        <div class="card mb-4">
-            <div class="card-body">
-                <h2 class="h5">Pedir troca</h2>
-                <p class="mb-3">
-                    <strong><?= e($escalaForm['evento']) ?></strong>,
-                    <?= e(dataBR($escalaForm['data'])) ?>,
-                    <?= e(substr($escalaForm['hora_inicio'], 0, 5)) ?> às
-                    <?= e(substr($escalaForm['hora_fim'], 0, 5)) ?><br>
-                    <small class="text-muted">
+        <?php $diaForm = $diasSemanaCurtos[(int) date('w', strtotime($escalaForm['data']))]; ?>
+        <div class="card border-0 border-start border-4 border-primary rounded-4 card-kosmos mb-4">
+            <div class="card-body p-4">
+                <h2 class="h5 fw-bold text-dark mb-2">Pedir troca de escala</h2>
+
+                <div class="p-3 rounded-3 bg-light border mb-3">
+                    <div class="fw-bold text-dark"><?= e($escalaForm['evento']) ?></div>
+                    <div class="small text-dark mt-1">
+                        <strong><?= e(dataBR($escalaForm['data'])) ?></strong> (<?= e($diaForm) ?>) ·
+                        <?= e(substr($escalaForm['hora_inicio'], 0, 5)) ?> às <?= e(substr($escalaForm['hora_fim'], 0, 5)) ?>
+                    </div>
+                    <div class="small text-secondary mt-1">
                         <?= e($escalaForm['departamento']) ?>
                         <?= !empty($escalaForm['funcao']) ? ' · ' . e($escalaForm['funcao']) : '' ?>
-                    </small>
-                </p>
+                    </div>
+                </div>
 
                 <?php if (!$candidatos): ?>
-                    <p class="text-muted mb-0">
+                    <p class="text-secondary small mb-0">
                         Não há colegas disponíveis neste departamento para assumir esta vaga.
                     </p>
                 <?php else: ?>
-                    <form method="POST" class="row g-2">
+                    <form method="POST" class="row g-2 align-items-center">
                         <?= csrfCampo() ?>
                         <input type="hidden" name="acao" value="solicitar">
                         <input type="hidden" name="escala_id" value="<?= (int) $escalaForm['id'] ?>">
 
-                        <div class="col-12 col-md-6">
-                            <select name="destinatario_id" class="form-select" required>
+                        <div class="col-12 col-md-7 col-lg-6">
+                            <select name="destinatario_id" class="form-select rounded-3" required>
                                 <option value="">Quem vai assumir a vaga?</option>
                                 <?php foreach ($candidatos as $c): ?>
                                     <option value="<?= (int) $c['id'] ?>">
@@ -608,8 +648,13 @@ include __DIR__ . '/includes/topo.php';
                                 <?php endforeach; ?>
                             </select>
                         </div>
-                        <div class="col-auto">
-                            <button type="submit" class="btn btn-primary">Enviar pedido</button>
+                        <div class="col-12 col-md-auto d-flex gap-2">
+                            <button type="submit" class="btn btn-primary rounded-3 fw-semibold px-4 flex-fill">
+                                Enviar pedido
+                            </button>
+                            <a href="trocas.php" class="btn btn-outline-secondary rounded-3">
+                                Cancelar
+                            </a>
                         </div>
                     </form>
                 <?php endif; ?>
@@ -618,44 +663,146 @@ include __DIR__ . '/includes/topo.php';
     <?php endif; ?>
 <?php endif; ?>
 
+<!-- Seção do Líder: Trocas aguardando aprovação -->
 <?php if ($ehLider): ?>
-    <h2 class="h5 mt-4">Aguardando sua aprovação</h2>
+    <section class="mb-4">
+        <div class="d-flex align-items-center gap-2 mb-2">
+            <h2 class="h5 fw-bold text-white mb-0 texto-sombra-fundo">Aguardando sua aprovação</h2>
+            <?php if ($paraAprovar): ?>
+                <span class="badge bg-info text-dark rounded-pill shadow-sm"><?= count($paraAprovar) ?></span>
+            <?php endif; ?>
+        </div>
 
-    <?php if (!$paraAprovar): ?>
-        <p class="text-muted">Nenhuma troca esperando decisão.</p>
+        <?php if (!$paraAprovar): ?>
+            <p class="small texto-vazio-estrelado mb-0">
+                Nenhuma troca esperando decisão da liderança no momento.
+            </p>
+        <?php else: ?>
+            <div class="row g-3 mt-1">
+                <?php foreach ($paraAprovar as $p): ?>
+                    <?php
+                    $motivos = json_decode($p['violacoes'] ?? '[]', true) ?: [];
+                    $diaAprov = $diasSemanaCurtos[(int) date('w', strtotime($p['data']))];
+                    ?>
+                    <div class="col-12 col-md-6">
+                        <div class="card h-100 border-0 border-start border-4 border-info rounded-4 card-kosmos">
+                            <div class="card-body d-flex flex-column justify-content-between">
+                                <div>
+                                    <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                                        <h3 class="h6 fw-bold text-dark mb-0"><?= e($p['evento']) ?></h3>
+                                        <span class="badge bg-info-subtle text-dark border border-info-subtle text-nowrap">
+                                            <?= e(dataBR($p['data'])) ?> (<?= e($diaAprov) ?>)
+                                        </span>
+                                    </div>
+                                    <p class="small text-secondary mb-2"><?= e($p['departamento']) ?></p>
+
+                                    <p class="small text-dark mb-2">
+                                        <strong><?= e($p['solicitante']) ?></strong> sai e
+                                        <strong><?= e($p['destinatario']) ?></strong> assume.
+                                    </p>
+
+                                    <div class="p-2 px-3 rounded-3 bg-warning-subtle border border-warning-subtle small text-dark mb-3">
+                                        <div class="fw-semibold mb-1">Regras observadas:</div>
+                                        <ul class="mb-0 ps-3">
+                                            <?php foreach ($motivos as $motivo): ?>
+                                                <li><?= e($motivo) ?></li>
+                                            <?php endforeach; ?>
+                                        </ul>
+                                    </div>
+                                </div>
+
+                                <div class="d-flex gap-2 pt-2 border-top border-light-subtle">
+                                    <form method="POST" class="flex-fill">
+                                        <?= csrfCampo() ?>
+                                        <input type="hidden" name="acao" value="aprovar">
+                                        <input type="hidden" name="troca_id" value="<?= (int) $p['id'] ?>">
+                                        <button type="submit" class="btn btn-success btn-sm w-100 rounded-3 fw-semibold"
+                                                data-confirma="Aprovar a troca mesmo violando as regras?">Aprovar</button>
+                                    </form>
+                                    <form method="POST" class="flex-fill">
+                                        <?= csrfCampo() ?>
+                                        <input type="hidden" name="acao" value="rejeitar">
+                                        <input type="hidden" name="troca_id" value="<?= (int) $p['id'] ?>">
+                                        <button type="submit" class="btn btn-outline-danger btn-sm w-100 rounded-3 fw-semibold"
+                                                data-confirma="Rejeitar esta troca?">Rejeitar</button>
+                                    </form>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+    </section>
+<?php endif; ?>
+
+<!-- Pedidos recebidos -->
+<section class="mb-4">
+    <div class="d-flex align-items-center gap-2 mb-2">
+        <h2 class="h5 fw-bold text-white mb-0 texto-sombra-fundo">Pedidos recebidos</h2>
+        <?php if ($recebidos): ?>
+            <span class="badge bg-warning text-dark rounded-pill shadow-sm"><?= count($recebidos) ?></span>
+        <?php endif; ?>
+    </div>
+
+    <?php if (!$recebidos): ?>
+        <p class="small texto-vazio-estrelado mb-0">
+            Ninguém pediu para você assumir uma escala no momento.
+        </p>
     <?php else: ?>
-        <div class="row g-3">
-            <?php foreach ($paraAprovar as $p): ?>
-                <?php $motivos = json_decode($p['violacoes'] ?? '[]', true) ?: []; ?>
+        <div class="row g-3 mt-1">
+            <?php foreach ($recebidos as $r): ?>
+                <?php
+                $ts        = strtotime($r['data']);
+                $diaNumero = date('d', $ts);
+                $mesCurto  = $mesesCurtos[(int) date('n', $ts)] ?? '';
+                $diaCurto  = $diasSemanaCurtos[(int) date('w', $ts)];
+                ?>
                 <div class="col-12 col-md-6">
-                    <div class="card h-100 border-info">
-                        <div class="card-body">
-                            <h3 class="h6 mb-1"><?= e($p['evento']) ?> · <?= e(dataBR($p['data'])) ?></h3>
-                            <p class="small text-muted mb-2"><?= e($p['departamento']) ?></p>
-                            <p class="mb-2">
-                                <strong><?= e($p['solicitante']) ?></strong> sai e
-                                <strong><?= e($p['destinatario']) ?></strong> assume.
-                            </p>
-                            <p class="mb-1 small">A troca viola:</p>
-                            <ul class="small">
-                                <?php foreach ($motivos as $motivo): ?>
-                                    <li><?= e($motivo) ?></li>
-                                <?php endforeach; ?>
-                            </ul>
-                            <div class="d-flex gap-2">
-                                <form method="POST">
+                    <div class="card h-100 border-0 border-start border-4 border-warning rounded-4 card-kosmos">
+                        <div class="card-body d-flex flex-column justify-content-between">
+                            <div>
+                                <div class="d-flex align-items-start gap-3 mb-2">
+                                    <div class="bloco-data-troca flex-shrink-0">
+                                        <div class="fw-bold fs-5 text-dark"><?= e($diaNumero) ?></div>
+                                        <div class="text-uppercase fw-semibold text-primary" style="font-size: 0.68rem;">
+                                            <?= e($mesCurto) ?>
+                                        </div>
+                                    </div>
+
+                                    <div class="flex-grow-1 min-w-0">
+                                        <h3 class="h6 fw-bold text-dark mb-1"><?= e($r['evento']) ?></h3>
+                                        <div class="text-dark small">
+                                            <?= e($diaCurto) ?> ·
+                                            <strong><?= e(substr($r['hora_inicio'], 0, 5)) ?> às <?= e(substr($r['hora_fim'], 0, 5)) ?></strong>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <p class="small text-secondary mb-3">
+                                    <strong><?= e($r['departamento']) ?></strong>
+                                    <?= !empty($r['funcao']) ? ' · ' . e($r['funcao']) : '' ?><br>
+                                    <strong><?= e($r['solicitante']) ?></strong> pediu para você assumir esta vaga.
+                                </p>
+                            </div>
+
+                            <div class="d-flex gap-2 pt-2 border-top border-light-subtle">
+                                <form method="POST" class="flex-fill">
                                     <?= csrfCampo() ?>
-                                    <input type="hidden" name="acao" value="aprovar">
-                                    <input type="hidden" name="troca_id" value="<?= (int) $p['id'] ?>">
-                                    <button type="submit" class="btn btn-success btn-sm"
-                                            data-confirma="Aprovar a troca mesmo violando as regras?">Aprovar</button>
+                                    <input type="hidden" name="acao" value="aceitar">
+                                    <input type="hidden" name="troca_id" value="<?= (int) $r['id'] ?>">
+                                    <button type="submit" class="btn btn-success btn-sm w-100 rounded-3 fw-semibold">
+                                        Aceitar
+                                    </button>
                                 </form>
-                                <form method="POST">
+                                <form method="POST" class="flex-fill">
                                     <?= csrfCampo() ?>
-                                    <input type="hidden" name="acao" value="rejeitar">
-                                    <input type="hidden" name="troca_id" value="<?= (int) $p['id'] ?>">
-                                    <button type="submit" class="btn btn-outline-danger btn-sm"
-                                            data-confirma="Rejeitar esta troca?">Rejeitar</button>
+                                    <input type="hidden" name="acao" value="recusar">
+                                    <input type="hidden" name="troca_id" value="<?= (int) $r['id'] ?>">
+                                    <button type="submit" class="btn btn-outline-secondary btn-sm w-100 rounded-3 fw-semibold"
+                                            data-confirma="Recusar este pedido?">
+                                        Recusar
+                                    </button>
                                 </form>
                             </div>
                         </div>
@@ -664,68 +811,45 @@ include __DIR__ . '/includes/topo.php';
             <?php endforeach; ?>
         </div>
     <?php endif; ?>
-<?php endif; ?>
+</section>
 
-<h2 class="h5 mt-4">Pedidos recebidos</h2>
+<!-- Meus pedidos -->
+<section class="mb-4">
+    <div class="d-flex align-items-center gap-2 mb-2">
+        <h2 class="h5 fw-bold text-white mb-0 texto-sombra-fundo">Meus pedidos</h2>
+        <?php if ($meusPedidos): ?>
+            <span class="badge bg-white text-dark rounded-pill shadow-sm"><?= count($meusPedidos) ?></span>
+        <?php endif; ?>
+    </div>
 
-<?php if (!$recebidos): ?>
-    <p class="text-muted">Ninguém pediu para você assumir uma escala.</p>
-<?php else: ?>
-    <div class="row g-3">
-        <?php foreach ($recebidos as $r): ?>
-            <div class="col-12 col-md-6">
-                <div class="card h-100">
-                    <div class="card-body">
-                        <h3 class="h6 mb-1"><?= e($r['evento']) ?></h3>
-                        <p class="mb-1">
-                            <strong><?= e(dataBR($r['data'])) ?></strong>,
-                            <?= e(substr($r['hora_inicio'], 0, 5)) ?> às
-                            <?= e(substr($r['hora_fim'], 0, 5)) ?>
-                        </p>
-                        <p class="small text-muted mb-3">
-                            <?= e($r['departamento']) ?>
-                            <?= !empty($r['funcao']) ? ' · ' . e($r['funcao']) : '' ?><br>
-                            <?= e($r['solicitante']) ?> pediu para você assumir esta vaga.
-                        </p>
-                        <div class="d-flex gap-2">
-                            <form method="POST">
-                                <?= csrfCampo() ?>
-                                <input type="hidden" name="acao" value="aceitar">
-                                <input type="hidden" name="troca_id" value="<?= (int) $r['id'] ?>">
-                                <button type="submit" class="btn btn-success btn-sm">Aceitar</button>
-                            </form>
-                            <form method="POST">
-                                <?= csrfCampo() ?>
-                                <input type="hidden" name="acao" value="recusar">
-                                <input type="hidden" name="troca_id" value="<?= (int) $r['id'] ?>">
-                                <button type="submit" class="btn btn-outline-secondary btn-sm"
-                                        data-confirma="Recusar este pedido?">Recusar</button>
-                            </form>
+    <?php if (!$meusPedidos): ?>
+        <p class="small texto-vazio-estrelado mb-0">
+            Você ainda não pediu nenhuma troca. Para solicitar, acesse <strong>Minhas escalas</strong> e clique em <strong>Pedir troca</strong>.
+        </p>
+    <?php else: ?>
+        <div class="card border-0 rounded-4 card-kosmos mt-2">
+            <div class="card-body p-3 p-sm-4">
+                <div class="d-flex flex-column gap-2">
+                    <?php foreach ($meusPedidos as $m): ?>
+                        <?php $rotulo = $rotuloStatus[$m['status']] ?? [$m['status'], 'secondary']; ?>
+                        <div class="p-3 rounded-3 item-pedido-troca d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <div>
+                                <div class="fw-bold text-dark">
+                                    <?= e($m['evento']) ?> · <span class="fw-normal"><?= e(dataBR($m['data'])) ?></span>
+                                </div>
+                                <div class="small text-secondary">
+                                    <?= e($m['departamento']) ?> · para <strong><?= e($m['destinatario']) ?></strong>
+                                </div>
+                            </div>
+                            <span class="badge bg-<?= e($rotulo[1]) ?> rounded-pill">
+                                <?= e($rotulo[0]) ?>
+                            </span>
                         </div>
-                    </div>
+                    <?php endforeach; ?>
                 </div>
             </div>
-        <?php endforeach; ?>
-    </div>
-<?php endif; ?>
-
-<h2 class="h5 mt-4">Meus pedidos</h2>
-
-<?php if (!$meusPedidos): ?>
-    <p class="text-muted">Você ainda não pediu nenhuma troca.</p>
-<?php else: ?>
-    <ul class="list-group">
-        <?php foreach ($meusPedidos as $m): ?>
-            <?php $rotulo = $rotuloStatus[$m['status']] ?? [$m['status'], 'secondary']; ?>
-            <li class="list-group-item d-flex justify-content-between align-items-center">
-                <span>
-                    <?= e($m['evento']) ?> · <?= e(dataBR($m['data'])) ?>
-                    <small class="text-muted">· para <?= e($m['destinatario']) ?></small>
-                </span>
-                <span class="badge bg-<?= e($rotulo[1]) ?>"><?= e($rotulo[0]) ?></span>
-            </li>
-        <?php endforeach; ?>
-    </ul>
-<?php endif; ?>
+        </div>
+    <?php endif; ?>
+</section>
 
 <?php include __DIR__ . '/includes/rodape.php'; ?>

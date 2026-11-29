@@ -1,0 +1,83 @@
+Data: 2026-10-22 09:44:00
+Erro: Uncaught Error: Call to undefined function ile_put_contents() in /home/vol14_8/infinityfree.com/if0_43239028/htdocs/notificar.php:94
+Stack trace:
+#0 /home/vol14_8/infinityfree.com/if0_43239028/htdocs/includes/util.php(12): require_once()
+#1 /home/vol14_8/infinityfree.com/if0_43239028/htdocs/login.php(18): require('/home/vol14_8/i...')
+#2 {main}
+  thrown
+Arquivo: /home/vol14_8/infinityfree.com/if0_43239028/htdocs/notificar.php na linha 94
+
+Data: 2026-10-22 09:44:01
+Erro: Uncaught Error: Call to undefined function ile_put_contents() in /home/vol14_8/infinityfree.com/if0_43239028/htdocs/notificar.php:94
+Stack trace:
+#0 /home/vol14_8/infinityfree.com/if0_43239028/htdocs/includes/util.php(12): require_once()
+#1 /home/vol14_8/infinityfree.com/if0_43239028/htdocs/login.php(18): require('/home/vol14_8/i...')
+#2 {main}
+  thrown
+Arquivo: /home/vol14_8/infinityfree.com/if0_43239028/htdocs/notificar.php na linha 94
+
+Data: 2026-10-22 09:44:05
+Erro: Uncaught Error: Call to undefined function ile_put_contents() in /home/vol14_8/infinityfree.com/if0_43239028/htdocs/notificar.php:94
+Stack trace:
+#0 /home/vol14_8/infinityfree.com/if0_43239028/htdocs/includes/util.php(12): require_once()
+#1 /home/vol14_8/infinityfree.com/if0_43239028/htdocs/login.php(18): require('/home/vol14_8/i...')
+#2 {main}
+  thrown
+Arquivo: /home/vol14_8/infinityfree.com/if0_43239028/htdocs/notificar.php na linha 94
+
+Data: 2026-10-22 09:44:27
+Erro: Uncaught Error: Call to undefined function ile_put_contents() in /home/vol14_8/infinityfree.com/if0_43239028/htdocs/notificar.php:94
+Stack trace:
+#0 /home/vol14_8/infinityfree.com/if0_43239028/htdocs/includes/util.php(12): require_once()
+#1 /home/vol14_8/infinityfree.com/if0_43239028/htdocs/login.php(18): require('/home/vol14_8/i...')
+#2 {main}
+  thrown
+Arquivo: /home/vol14_8/infinityfree.com/if0_43239028/htdocs/notificar.php na linha 94
+
+Data: 2026-10-22 09:46:32
+Erro: Uncaught Error: Call to undefined function ile_put_contents() in /home/vol14_8/infinityfree.com/if0_43239028/htdocs/notificar.php:94
+Stack trace:
+#0 /home/vol14_8/infinityfree.com/if0_43239028/htdocs/includes/util.php(12): require_once()
+#1 /home/vol14_8/infinityfree.com/if0_43239028/htdocs/login.php(18): require('/home/vol14_8/i...')
+#2 {main}
+  thrown
+Arquivo: /home/vol14_8/infinityfree.com/if0_43239028/htdocs/notificar.php na linha 94
+
+Data: 2026-10-22 09:46:40
+Erro: Uncaught Error: Call to undefined function ile_put_contents() in /home/vol14_8/infinityfree.com/if0_43239028/htdocs/notificar.php:94
+Stack trace:
+#0 /home/vol14_8/infinityfree.com/if0_43239028/htdocs/includes/util.php(12): require_once()
+#1 /home/vol14_8/infinityfree.com/if0_43239028/htdocs/usuarios.php(21): require('/home/vol14_8/i...')
+#2 /home/vol14_8/infinityfree.com/if0_43239028/htdocs/testesintaxe.php(10): require_once('/home/vol14_8/i...')
+#3 {main}
+  thrown
+Arquivo: /home/vol14_8/infinityfree.com/if0_43239028/htdocs/notificar.php na linha 94
+
+Data: 2026-10-22 10:12:58
+Erro: Unclosed '{' on line 13
+Arquivo: /home/vol14_8/infinityfree.com/if0_43239028/htdocs/notificar.php na linha 228
+
+Data: 2026-10-23 09:17:42
+Erro: syntax error, unexpected fully qualified name "\vert"
+Arquivo: /home/vol14_8/infinityfree.com/if0_43239028/htdocs/includes/util.php na linha 281
+
+Data: 2026-10-23 09:18:36
+Erro: syntax error, unexpected fully qualified name "\vert"
+Arquivo: /home/vol14_8/infinityfree.com/if0_43239028/htdocs/includes/util.php na linha 281
+
+Data: 2026-11-09 12:10:17
+Erro: syntax error, unexpected token ";", expecting "]"
+Arquivo: /home/vol14_7/infinityfree.com/if0_43330794/htdocs/conexao.php na linha 23
+
+Data: 2026-11-09 12:10:21
+Erro: syntax error, unexpected token ";", expecting "]"
+Arquivo: /home/vol14_7/infinityfree.com/if0_43330794/htdocs/conexao.php na linha 23
+
+Data: 2026-11-09 12:14:31
+Erro: syntax error, unexpected token ",", expecting ";"
+Arquivo: /home/vol14_7/infinityfree.com/if0_43330794/htdocs/config/config.php na linha 34
+
+Data: 2026-11-09 12:14:33
+Erro: syntax error, unexpected token ",", expecting ";"
+Arquivo: /home/vol14_7/infinityfree.com/if0_43330794/htdocs/config/config.php na linha 34
+

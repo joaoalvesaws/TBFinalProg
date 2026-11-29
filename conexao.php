@@ -4,7 +4,7 @@
 //
 // De onde vêm as configurações:
 //  1) No seu computador (Docker): do arquivo config/config.php, como antes.
-//  2) No InfinityFree (ou qualquer servidor sem esse arquivo): das VARIÁVEIS DE AMBIENTE
+//  2) No Render (ou qualquer servidor sem esse arquivo): das VARIÁVEIS DE AMBIENTE
 //     cadastradas no painel. Assim as senhas nunca ficam no Git.
 
 $arquivoConfig = __DIR__ . '/config/config.php';
@@ -20,6 +20,7 @@ if (is_file($arquivoConfig)) {
         'ambiente'     => getenv('APP_ENV') ?: 'producao',          // 'desenvolvimento' ou 'producao'
         'fuso_horario' => getenv('APP_TZ') ?: 'America/Sao_Paulo',
         'app_url'      => getenv('APP_URL') ?: '',                  // ex.: https://escalas.onrender.com
+        
         'banco' => [
             'host'    => getenv('DB_HOST') ?: 'db',
             'porta'   => (int) (getenv('DB_PORT') ?: 3306),
@@ -59,6 +60,9 @@ try {
 
     $b = $config['banco'];
 
+   
+    
+    
     $pdo = new PDO(
         "mysql:host={$b['host']};dbname={$b['nome']};charset=utf8mb4",
         $b['usuario'],
@@ -68,6 +72,7 @@ try {
   
 
 } catch (PDOException $e) {
+    
     error_log('Erro de conexão com o banco: ' . $e->getMessage());
     http_response_code(500);
     exit('Erro ao conectar no banco de dados.');

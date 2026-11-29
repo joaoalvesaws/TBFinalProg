@@ -17,25 +17,37 @@
 function limpezaApagarEscalas(PDO $pdo, int $depId, bool $apenasFuturas): int
 {
     $filtro = $apenasFuturas ? ' AND TIMESTAMP(ev.data, ev.hora_fim) >= NOW()' : '';
+    
+    
+    
+    
+/*
+//esse bloco 1  foi desativado ----> joao alves em 31 de outubro
+// A tabela fila_envios não possui mais as colunas:
+// - chave_unica
+// - erro
+// Revisar caso os lembretes voltem a ser integrados à limpeza.
+
 
     // 1) Lembretes pendentes dessas escalas (a chave é lembrete-escala-ID-usuario-ID)
     $pdo->prepare(
         "UPDATE fila_envios f
            JOIN escalas es ON f.chave_unica LIKE CONCAT('lembrete-escala-', es.id, '-usuario-%')
            JOIN eventos ev ON ev.id = es.evento_id
-            SET f.status = 'ERRO', f.erro = 'Escala apagada'
+            SET f.status = 'ERRO'
           WHERE es.departamento_id = ? AND f.status = 'PENDENTE'" . $filtro
     )->execute([$depId]);
-
+*/
     // 2) Pedidos de troca (têm chave estrangeira para a escala)
-    $pdo->prepare(
-        'DELETE t
-           FROM trocas t
-           JOIN escalas es ON es.id = t.escala_id
-           JOIN eventos ev ON ev.id = es.evento_id
-          WHERE es.departamento_id = ?' . $filtro
-    )->execute([$depId]);
-
+   
+$pdo->prepare(
+    "DELETE FROM trocas
+     WHERE escala_id IN (
+         SELECT id
+         FROM escalas
+         WHERE departamento_id = ?
+     )"
+)->execute([$depId]);
     // 3) As escalas
     $stmt = $pdo->prepare(
         'DELETE es

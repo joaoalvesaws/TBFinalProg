@@ -7,15 +7,6 @@
 // - cada um só cadastra perfis abaixo do seu (ver perfisQuePodeCriar em util.php)
 // - líder só cadastra voluntários nos departamentos que ele lidera
 // - admin da igreja só mexe na própria igreja
-register_shutdown_function(function() {
-    $error = error_get_last();
-    if ($error !== null && in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR])) {
-        $log = "Data: " . date('Y-m-d H:i:s') . "\n";
-        $log .= "Erro: " . $error['message'] . "\n";
-        $log .= "Arquivo: " . $error['file'] . " na linha " . $error['line'] . "\n\n";
-        file_put_contents($_SERVER['DOCUMENT_ROOT'] . '/erro_php.txt', $log, FILE_APPEND);
-    }
-});
 
 require __DIR__ . '/includes/sessao.php';
 require __DIR__ . '/includes/util.php';
@@ -102,7 +93,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($depto && (int) $depto['igreja_id'] !== $igrejaId) {
             $erros[] = 'O departamento não pertence à igreja escolhida.';
         }
-                // O e-mail já tem conta? Então não cria outra: só inclui a pessoa no departamento escolhido.
+
+        // O e-mail já tem conta? Então não cria outra: só inclui a pessoa no departamento escolhido.
         if (!$erros) {
             $s = $pdo->prepare('SELECT id, nome, igreja_id, perfil, ativo FROM usuarios WHERE email = ?');
             $s->execute([$email]);
@@ -179,6 +171,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 flash('success', 'Pessoa cadastrada. Um convite foi colocado na fila de e-mails.');
                 avisarLinkEmDesenvolvimento($link);
                 redirecionar('/usuarios.php');
+                exit;
 
             } catch (PDOException $ex) {
                 if ($pdo->inTransaction()) {
@@ -204,7 +197,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $s->execute([$alvoId]);
             $alvo = $s->fetch();
 
-            if ($acao === 'reenviar') {
+            if (!$alvo) {
+                flash('danger', 'Pessoa não encontrada.');
+            } elseif ($acao === 'reenviar') {
                 if (!$alvo['ativo']) {
                     flash('warning', 'Esta conta está desativada. Reative antes de reenviar o convite.');
                 } else {
@@ -222,13 +217,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
         redirecionar('/usuarios.php');
+        exit;
     }
 }
 
 // ---------------------------------------------------------------
 // Lista de pessoas (cada perfil vê só o seu alcance)
 // ---------------------------------------------------------------
-// Departamentos de cada pessoa (o líder só vê os que ele lidera)
 $filtroLider = $usuario['perfil'] === 'LIDER'
     ? ' AND d2.id IN (SELECT departamento_id FROM departamento_usuario WHERE usuario_id = '
       . (int) $usuario['id'] . ' AND e_lider = 1)'
@@ -262,178 +257,394 @@ if ($ehGeral) {
 $pessoas = $stmt->fetchAll();
 $igrejas = $ehGeral ? listarIgrejas($pdo) : [];
 
+$abrirFormMobile = ($_SERVER['REQUEST_METHOD'] === 'POST');
+$totalAtivas     = 0;
+foreach ($pessoas as $p) {
+    if (!empty($p['ativo'])) {
+        $totalAtivas++;
+    }
+}
+
 $tituloPagina = 'Pessoas';
 include __DIR__ . '/includes/topo.php';
 ?>
 
-<h1 class="h3 mb-3">Pessoas</h1>
+<style>
+    .card-kosmos {
+        background: rgba(255, 255, 255, 0.98);
+        box-shadow: 0 14px 34px rgba(0, 0, 0, 0.36);
+    }
 
-<div class="row g-4">
-    <!-- Formulário de cadastro -->
-    <div class="col-lg-3">
-        <div class="card">
-            <div class="card-body">
-                <h2 class="h5">Cadastrar pessoa</h2>
-                                <p class="small text-muted">
-                    A pessoa recebe um e-mail com um link para definir a própria senha.
-                    Se o e-mail já tiver conta, ela só é incluída no departamento escolhido.
-                </p>
+    .tabela-kosmos thead th {
+        font-size: 0.74rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #64748b;
+        background-color: #f8fafc;
+        border-bottom: 1px solid #e2e8f0;
+        padding-top: 0.8rem;
+        padding-bottom: 0.8rem;
+    }
 
-                <form method="POST" autocomplete="off">
-                    <?= csrfCampo() ?>
-                    <input type="hidden" name="acao" value="criar">
+    .tabela-kosmos tbody td {
+        border-color: #f1f5f9;
+        padding-top: 0.85rem;
+        padding-bottom: 0.85rem;
+    }
 
-                    <div class="mb-3">
-                        <label for="nome" class="form-label">Nome</label>
-                        <input type="text" class="form-control" id="nome" name="nome"
-                               maxlength="120" required value="<?= antigo('nome') ?>">
+    .tabela-kosmos tbody tr:hover {
+        background-color: #f8fafc;
+    }
+
+    .item-pessoa-mobile {
+        background-color: #f8fafc;
+        border: 1px solid #e2e8f0;
+    }
+</style>
+
+<!-- Cabeçalho sobre o fundo estrelado -->
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div>
+        <div class="d-flex align-items-center gap-2">
+            <h1 class="h3 fw-bold text-white mb-0 texto-sombra-fundo">Pessoas</h1>
+            <span class="badge bg-white text-dark rounded-pill shadow-sm">
+                <?= $totalAtivas ?> ativa<?= $totalAtivas === 1 ? '' : 's' ?>
+            </span>
+        </div>
+        <p class="text-light small mb-0 mt-1 texto-sombra-fundo">
+            Cadastre voluntários, líderes e gerencie os vínculos com os departamentos.
+        </p>
+    </div>
+
+    <button
+        type="button"
+        class="btn btn-primary btn-sm rounded-3 fw-semibold shadow-sm d-lg-none"
+        data-bs-toggle="collapse"
+        data-bs-target="#bloco-form-cadastro"
+        aria-expanded="<?= $abrirFormMobile ? 'true' : 'false' ?>"
+        aria-controls="bloco-form-cadastro"
+    >
+        + Cadastrar pessoa
+    </button>
+</div>
+
+<div class="row g-4 align-items-start">
+
+    <!-- Coluna 1: Formulário de cadastro -->
+    <div class="col-12 col-lg-4">
+        <div class="collapse d-lg-block <?= $abrirFormMobile ? 'show' : '' ?>" id="bloco-form-cadastro">
+            <div class="card border-0 rounded-4 card-kosmos">
+                <div class="card-body p-4">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h2 class="h5 fw-bold text-dark mb-0">Cadastrar pessoa</h2>
+                        <button type="button" class="btn-close d-lg-none" data-bs-toggle="collapse" data-bs-target="#bloco-form-cadastro" aria-label="Fechar"></button>
                     </div>
 
-                    <div class="mb-3">
-                        <label for="email" class="form-label">E-mail</label>
-                        <input type="email" class="form-control" id="email" name="email"
-                               maxlength="190" required value="<?= antigo('email') ?>">
-                    </div>
+                    <p class="small text-secondary mb-3">
+                        A pessoa recebe um e-mail com link para criar a própria senha. Se o e-mail já existir na igreja, ela apenas é incluída no departamento.
+                    </p>
 
-                    <div class="mb-3">
-                        <label for="telefone" class="form-label">WhatsApp (opcional)</label>
-                        <input type="tel" class="form-control" id="telefone" name="telefone"
-                               data-mascara="telefone" placeholder="(49) 99999-9999"
-                               value="<?= antigo('telefone') ?>">
-                        <div class="form-text">
-                            Os avisos por WhatsApp só são enviados depois que a própria pessoa aceitar.
-                        </div>
-                    </div>
+                    <form method="POST" autocomplete="off">
+                        <?= csrfCampo() ?>
+                        <input type="hidden" name="acao" value="criar">
 
-                    <div class="mb-3">
-                        <label for="perfil" class="form-label">Perfil</label>
-                        <select class="form-select" id="perfil" name="perfil" required>
-                            <?php foreach ($perfisPermitidos as $p): ?>
-                                <option value="<?= e($p) ?>" <?= post('perfil') === $p ? 'selected' : '' ?>>
-                                    <?= e(ROTULOS_PERFIL[$p]) ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-
-                    <?php if ($ehGeral): ?>
                         <div class="mb-3">
-                            <label for="igreja_id" class="form-label">Igreja</label>
-                            <select class="form-select" id="igreja_id" name="igreja_id" required>
-                                <option value="">Escolha...</option>
-                                <?php foreach ($igrejas as $i): ?>
-                                    <option value="<?= (int) $i['id'] ?>"
-                                        <?= (int) ($_POST['igreja_id'] ?? 0) === (int) $i['id'] ? 'selected' : '' ?>>
-                                        <?= e($i['nome']) ?>
+                            <label for="nome" class="form-label small fw-semibold text-secondary">Nome completo</label>
+                            <input type="text" class="form-control rounded-3" id="nome" name="nome"
+                                   maxlength="120" required value="<?= antigo('nome') ?>">
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="email" class="form-label small fw-semibold text-secondary">E-mail</label>
+                            <input type="email" class="form-control rounded-3" id="email" name="email"
+                                   maxlength="190" required value="<?= antigo('email') ?>">
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="telefone" class="form-label small fw-semibold text-secondary">WhatsApp (opcional)</label>
+                            <input type="tel" class="form-control rounded-3" id="telefone" name="telefone"
+                                   data-mascara="telefone" placeholder="(49) 99999-9999"
+                                   value="<?= antigo('telefone') ?>">
+                            <div class="form-text small">
+                                Avisos por WhatsApp só são enviados após autorização da própria pessoa.
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="perfil" class="form-label small fw-semibold text-secondary">Perfil</label>
+                            <select class="form-select rounded-3" id="perfil" name="perfil" required>
+                                <?php foreach ($perfisPermitidos as $p): ?>
+                                    <option value="<?= e($p) ?>" <?= post('perfil') === $p ? 'selected' : '' ?>>
+                                        <?= e(ROTULOS_PERFIL[$p]) ?>
                                     </option>
                                 <?php endforeach; ?>
                             </select>
                         </div>
-                    <?php endif; ?>
 
-                    <div class="mb-3">
-                        <label for="departamento_id" class="form-label">
-                            Departamento<?= $usuario['perfil'] === 'LIDER' ? '' : ' (obrigatório para líder)' ?>
-                        </label>
-                        <select class="form-select" id="departamento_id" name="departamento_id"
-                                <?= $usuario['perfil'] === 'LIDER' ? 'required' : '' ?>>
-                            <option value="">Nenhum</option>
-                            <?php foreach ($departamentos as $d): ?>
-                                <option value="<?= (int) $d['id'] ?>"
-                                    <?= (int) post('departamento_id') === (int) $d['id'] ? 'selected' : '' ?>>
-                                    <?= e($ehGeral ? $d['igreja'] . ' - ' . $d['nome'] : $d['nome']) ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
+                        <?php if ($ehGeral): ?>
+                            <div class="mb-3">
+                                <label for="igreja_id" class="form-label small fw-semibold text-secondary">Igreja</label>
+                                <select class="form-select rounded-3" id="igreja_id" name="igreja_id" required>
+                                    <option value="">Escolha a igreja...</option>
+                                    <?php foreach ($igrejas as $i): ?>
+                                        <option value="<?= (int) $i['id'] ?>"
+                                            <?= (int) ($_POST['igreja_id'] ?? 0) === (int) $i['id'] ? 'selected' : '' ?>>
+                                            <?= e($i['nome']) ?>
+                                        </option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                        <?php endif; ?>
 
-                    <div class="mb-3">
-                        <label for="funcao" class="form-label">Função no departamento (opcional)</label>
-                        <input type="text" class="form-control" id="funcao" name="funcao"
-                               maxlength="80" placeholder="ex.: Violão, Recepção"
-                               value="<?= antigo('funcao') ?>">
-                    </div>
+                        <div class="mb-3">
+                            <label for="departamento_id" class="form-label small fw-semibold text-secondary">
+                                Departamento<?= $usuario['perfil'] === 'LIDER' ? '' : ' (obrigatório para líder)' ?>
+                            </label>
+                            <select class="form-select rounded-3" id="departamento_id" name="departamento_id"
+                                    <?= $usuario['perfil'] === 'LIDER' ? 'required' : '' ?>>
+                                <option value="">Nenhum</option>
+                                <?php foreach ($departamentos as $d): ?>
+                                    <option value="<?= (int) $d['id'] ?>"
+                                            data-igreja-id="<?= (int) $d['igreja_id'] ?>"
+                                        <?= (int) post('departamento_id') === (int) $d['id'] ? 'selected' : '' ?>>
+                                        <?= e($ehGeral ? $d['igreja'] . ' - ' . $d['nome'] : $d['nome']) ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
 
-                    <button type="submit" class="btn btn-primary" data-enviando="Salvando...">Cadastrar</button>
-                </form>
+                        <div class="mb-4">
+                            <label for="funcao" class="form-label small fw-semibold text-secondary">Função no departamento (opcional)</label>
+                            <input type="text" class="form-control rounded-3" id="funcao" name="funcao"
+                                   maxlength="80" placeholder="ex.: Violão, Recepção"
+                                   value="<?= antigo('funcao') ?>">
+                        </div>
+
+                        <button type="submit" class="btn btn-primary rounded-3 fw-semibold w-100 py-2" data-enviando="Salvando...">
+                            Cadastrar pessoa
+                        </button>
+                    </form>
+                </div>
             </div>
         </div>
     </div>
 
-    <!-- Lista -->
-    <div class="col-lg-8">
-        <input type="search" class="form-control mb-3" data-filtro="#tabela-pessoas"
-               placeholder="Buscar por nome ou e-mail...">
+    <!-- Coluna 2: Lista de Pessoas -->
+    <div class="col-12 col-lg-8">
+        <div class="card border-0 rounded-4 card-kosmos">
+            <div class="card-body p-3 p-sm-4">
 
-        <div class="table-responsive">
-            <table class="table table-striped align-middle" id="tabela-pessoas">
-                <thead>
-                    <tr>
-                        <th>Nome</th>
-                        <th>Perfil</th>
-                        <th>Departamentos</th>
-                        <?php if ($ehGeral): ?><th>Igreja</th><?php endif; ?>
-                                                    
-                        <th>Situação</th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody>
-                <?php foreach ($pessoas as $p): ?>
-                    <tr>
-                        <td>
-                            <?= e($p['nome']) ?><br>
-                            <small class="text-muted"><?= e($p['email']) ?></small>
-                        </td>
-                        <td><?= e(ROTULOS_PERFIL[$p['perfil']] ?? $p['perfil']) ?></td>
-                                                <td><small><?= e($p['deptos'] ?? '') ?: '-' ?></small></td>
-                        <?php if ($ehGeral): ?><td><?= e($p['igreja'] ?? '-') ?></td><?php endif; ?>
-                        <td>
-                            <?php if ($p['ativo']): ?>
-                                <span class="badge text-bg-success">Ativa</span>
-                            <?php else: ?>
-                                <span class="badge text-bg-secondary">Desativada</span>
-                            <?php endif; ?>
-                        </td>
-                        <td>
-                         <div class="d-flex flex-wrap gap-1 justify-content-end">
-                            <?php if (nivelPerfil($p['perfil']) < $meuNivel): ?>
-                                <?php if ($p['ativo']): ?>
-                                        <a href="/usuario_editar.php?id=<?= (int)$p['id'] ?>"
-           class="btn btn-sm btn-outline-primary">
-            Editar
-        </a>
-                                    <form method="POST" class="d-inline">
-                                        <?= csrfCampo() ?>
-                                        <input type="hidden" name="acao" value="reenviar">
-                                        <input type="hidden" name="id" value="<?= (int) $p['id'] ?>">
-                                        <button type="submit" class="btn btn-sm btn-outline-secondary"
-                                                data-confirma="Enviar um novo convite por e-mail para esta pessoa?">
-                                            Reenviar convite
-                                        </button>
-                                    </form>
-                                <?php endif; ?>
-                                <form method="POST" class="d-inline">
-                                    <?= csrfCampo() ?>
-                                    <input type="hidden" name="acao" value="alternar_ativo">
-                                    <input type="hidden" name="id" value="<?= (int) $p['id'] ?>">
-                                    <button type="submit"
-                                            class="btn btn-sm <?= $p['ativo'] ? 'btn-outline-danger' : 'btn-outline-success' ?>"
-                                            <?= $p['ativo'] ? 'data-confirma="Desativar esta conta? A pessoa não conseguirá mais entrar."' : '' ?>>
-                                        <?= $p['ativo'] ? 'Desativar' : 'Reativar' ?>
-                                    </button>
-                                </form>
-                            <?php endif; ?>
-                        </td>
-                    </tr>
-                <?php endforeach; ?>
+                <!-- Barra de busca -->
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <div class="flex-grow-1">
+                        <input
+                            type="search"
+                            id="busca-pessoas"
+                            class="form-control rounded-3"
+                            data-filtro="#tabela-pessoas"
+                            placeholder="Buscar por nome, e-mail ou departamento..."
+                        >
+                    </div>
+                </div>
+
                 <?php if (!$pessoas): ?>
-                    <tr><td colspan="6" class="text-muted">Nenhuma pessoa cadastrada ainda.</td></tr>
+                    <div class="p-4 rounded-3 bg-light text-center text-secondary small">
+                        Nenhuma pessoa cadastrada ainda.
+                    </div>
+                <?php else: ?>
+
+                    <!-- Visão Desktop (Tabela limpa dentro do cartão branco) -->
+                    <div class="table-responsive d-none d-md-block">
+                        <table class="table tabela-kosmos align-middle mb-0" id="tabela-pessoas">
+                            <thead>
+                                <tr>
+                                    <th>Pessoa</th>
+                                    <th>Perfil</th>
+                                    <th>Departamentos</th>
+                                    <?php if ($ehGeral): ?><th>Igreja</th><?php endif; ?>
+                                    <th>Situação</th>
+                                    <th class="text-end">Ações</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($pessoas as $p): ?>
+                                    <?php $podeGerenciar = nivelPerfil($p['perfil']) < $meuNivel; ?>
+                                    <tr class="<?= $p['ativo'] ? '' : 'opacity-75' ?>">
+                                        <td>
+                                            <div class="fw-bold text-dark"><?= e($p['nome']) ?></div>
+                                            <div class="small text-secondary"><?= e($p['email']) ?></div>
+                                        </td>
+                                        <td>
+                                            <span class="badge bg-light text-dark border fw-normal">
+                                                <?= e(ROTULOS_PERFIL[$p['perfil']] ?? $p['perfil']) ?>
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <small class="text-secondary"><?= e($p['deptos'] ?? '') ?: '—' ?></small>
+                                        </td>
+                                        <?php if ($ehGeral): ?>
+                                            <td><small class="text-secondary"><?= e($p['igreja'] ?? '—') ?></small></td>
+                                        <?php endif; ?>
+                                        <td>
+                                            <?php if ($p['ativo']): ?>
+                                                <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill">Ativa</span>
+                                            <?php else: ?>
+                                                <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle rounded-pill">Desativada</span>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td>
+                                            <?php if ($podeGerenciar): ?>
+                                                <div class="d-flex flex-wrap gap-1 justify-content-end">
+                                                    <?php if ($p['ativo']): ?>
+                                                        <a href="/usuario_editar.php?id=<?= (int) $p['id'] ?>"
+                                                           class="btn btn-sm btn-outline-primary rounded-3">
+                                                            Editar
+                                                        </a>
+                                                        <form method="POST" class="d-inline">
+                                                            <?= csrfCampo() ?>
+                                                            <input type="hidden" name="acao" value="reenviar">
+                                                            <input type="hidden" name="id" value="<?= (int) $p['id'] ?>">
+                                                            <button type="submit" class="btn btn-sm btn-outline-secondary rounded-3"
+                                                                    data-confirma="Enviar um novo convite por e-mail para esta pessoa?">
+                                                                Reenviar
+                                                            </button>
+                                                        </form>
+                                                    <?php endif; ?>
+                                                    <form method="POST" class="d-inline">
+                                                        <?= csrfCampo() ?>
+                                                        <input type="hidden" name="acao" value="alternar_ativo">
+                                                        <input type="hidden" name="id" value="<?= (int) $p['id'] ?>">
+                                                        <button type="submit"
+                                                                class="btn btn-sm rounded-3 <?= $p['ativo'] ? 'btn-outline-danger' : 'btn-outline-success' ?>"
+                                                                <?= $p['ativo'] ? 'data-confirma="Desativar esta conta? A pessoa não conseguirá mais entrar."' : '' ?>>
+                                                            <?= $p['ativo'] ? 'Desativar' : 'Reativar' ?>
+                                                        </button>
+                                                    </form>
+                                                </div>
+                                            <?php endif; ?>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Visão Mobile (Cartões compactos sem rolagem lateral) -->
+                    <div class="d-md-none d-flex flex-column gap-2" id="lista-pessoas-mobile">
+                        <?php foreach ($pessoas as $p): ?>
+                            <?php
+                            $podeGerenciar = nivelPerfil($p['perfil']) < $meuNivel;
+                            $textoBusca = mb_strtolower($p['nome'] . ' ' . $p['email'] . ' ' . ($p['deptos'] ?? '') . ' ' . ($p['igreja'] ?? ''));
+                            ?>
+                            <div class="p-3 rounded-3 item-pessoa-mobile <?= $p['ativo'] ? '' : 'opacity-75' ?>"
+                                 data-busca="<?= e($textoBusca) ?>">
+                                <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                                    <div class="min-w-0">
+                                        <div class="fw-bold text-dark text-truncate"><?= e($p['nome']) ?></div>
+                                        <div class="small text-secondary text-truncate"><?= e($p['email']) ?></div>
+                                    </div>
+                                    <?php if ($p['ativo']): ?>
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill flex-shrink-0">Ativa</span>
+                                    <?php else: ?>
+                                        <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle rounded-pill flex-shrink-0">Desativada</span>
+                                    <?php endif; ?>
+                                </div>
+
+                                <div class="d-flex flex-wrap align-items-center gap-1 mt-2 mb-2">
+                                    <span class="badge bg-white text-dark border fw-normal">
+                                        <?= e(ROTULOS_PERFIL[$p['perfil']] ?? $p['perfil']) ?>
+                                    </span>
+                                    <?php if ($ehGeral && !empty($p['igreja'])): ?>
+                                        <span class="badge bg-light text-secondary border fw-normal">
+                                            <?= e($p['igreja']) ?>
+                                        </span>
+                                    <?php endif; ?>
+                                </div>
+
+                                <?php if (!empty($p['deptos'])): ?>
+                                    <div class="small text-secondary mb-2">
+                                        <?= e($p['deptos']) ?>
+                                    </div>
+                                <?php endif; ?>
+
+                                <?php if ($podeGerenciar): ?>
+                                    <div class="d-flex flex-wrap gap-2 pt-2 border-top border-light-subtle">
+                                        <?php if ($p['ativo']): ?>
+                                            <a href="/usuario_editar.php?id=<?= (int) $p['id'] ?>"
+                                               class="btn btn-sm btn-outline-primary rounded-3 flex-fill">
+                                                Editar
+                                            </a>
+                                            <form method="POST" class="flex-fill">
+                                                <?= csrfCampo() ?>
+                                                <input type="hidden" name="acao" value="reenviar">
+                                                <input type="hidden" name="id" value="<?= (int) $p['id'] ?>">
+                                                <button type="submit" class="btn btn-sm btn-outline-secondary rounded-3 w-100"
+                                                        data-confirma="Enviar um novo convite por e-mail para esta pessoa?">
+                                                    Reenviar convite
+                                                </button>
+                                            </form>
+                                        <?php endif; ?>
+                                        <form method="POST" class="<?= $p['ativo'] ? 'w-100' : 'flex-fill' ?>">
+                                            <?= csrfCampo() ?>
+                                            <input type="hidden" name="acao" value="alternar_ativo">
+                                            <input type="hidden" name="id" value="<?= (int) $p['id'] ?>">
+                                            <button type="submit"
+                                                    class="btn btn-sm rounded-3 w-100 <?= $p['ativo'] ? 'btn-outline-danger' : 'btn-outline-success' ?>"
+                                                    <?= $p['ativo'] ? 'data-confirma="Desativar esta conta? A pessoa não conseguirá mais entrar."' : '' ?>>
+                                                <?= $p['ativo'] ? 'Desativar' : 'Reativar' ?>
+                                            </button>
+                                        </form>
+                                    </div>
+                                <?php endif; ?>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+
                 <?php endif; ?>
-                </tbody>
-            </table>
+            </div>
         </div>
     </div>
+
 </div>
+
+<script>
+(function () {
+    // Sincroniza a busca instantânea com os cartões mobile
+    const campoBusca = document.getElementById('busca-pessoas');
+    const itensMobile = document.querySelectorAll('#lista-pessoas-mobile .item-pessoa-mobile');
+
+    if (campoBusca && itensMobile.length > 0) {
+        campoBusca.addEventListener('input', function () {
+            const termo = campoBusca.value.trim().toLowerCase();
+            itensMobile.forEach(function (card) {
+                const conteudo = card.getAttribute('data-busca') || '';
+                card.style.display = termo === '' || conteudo.includes(termo) ? '' : 'none';
+            });
+        });
+    }
+
+    // Para ADMIN_GERAL: filtra os departamentos automaticamente ao escolher a igreja
+    const selectIgreja = document.getElementById('igreja_id');
+    const selectDepto = document.getElementById('departamento_id');
+
+    if (selectIgreja && selectDepto) {
+        function filtrarDepartamentosPorIgreja() {
+            const igrejaEscolhida = selectIgreja.value;
+            Array.from(selectDepto.options).forEach(function (opt) {
+                if (opt.value === '') return;
+                const igrejaOpt = opt.getAttribute('data-igreja-id') || '';
+                const visivel = igrejaEscolhida === '' || igrejaOpt === igrejaEscolhida;
+                opt.hidden = !visivel;
+                if (!visivel && opt.selected) {
+                    selectDepto.value = '';
+                }
+            });
+        }
+
+        selectIgreja.addEventListener('change', filtrarDepartamentosPorIgreja);
+        filtrarDepartamentosPorIgreja();
+    }
+})();
+</script>
 
 <?php include __DIR__ . '/includes/rodape.php'; ?>

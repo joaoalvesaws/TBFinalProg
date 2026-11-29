@@ -23,7 +23,7 @@ if (PHP_SAPI !== 'cli' && ($_GET['key'] ?? '') !== CRON_KEY) {
     http_response_code(403);
     exit('Acesso negado.');
 }
-
+require __DIR__ . '/includes/push.php';
 require __DIR__ . '/conexao.php';
 require __DIR__ . '/notificar.php';
 
@@ -88,4 +88,53 @@ foreach ($pendentes as $item) {
     }
 }
 
-echo date('d/m/Y H:i:s') . " - enviados: $enviados | falhas: $falhas\n";
+$lembretes = 0;
+
+$stmt = $pdo->query("
+    SELECT
+        e.id,
+        e.usuario_id,
+        ev.nome
+    FROM escalas e
+    JOIN eventos ev ON ev.id = e.evento_id
+    WHERE e.status IN ('ENVIADA', 'ACEITA')
+    	AND ev.data = DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+      AND e.lembrete_24h_enviado = 0
+");
+
+$marcar = $pdo->prepare("
+    UPDATE escalas
+       SET lembrete_24h_enviado = 1
+     WHERE id = ?
+");
+
+while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+
+    try {
+
+        enviarPushUsuario(
+            $pdo,
+            (int)$row['usuario_id'],
+            'Lembrete de Escala',
+            'Você está escalado para "' . $row['nome'] . '" amanhã. Confira os detalhes no aplicativo.'
+        );
+
+        $marcar->execute([
+            (int)$row['id']
+        ]);
+
+        $lembretes++;
+
+    } catch (\Throwable $e) {
+
+        error_log(
+            '[LEMBRETE_24H] ' . $e->getMessage()
+        );
+
+    }
+}
+
+echo date('d/m/Y H:i:s')
+    . " - enviados: $enviados"
+    . " | falhas: $falhas"
+    . " | lembretes: $lembretes\n";

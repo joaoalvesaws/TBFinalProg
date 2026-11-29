@@ -13,6 +13,7 @@
 //   gerador_ia.php      (geração do rascunho com IA)
 //   includes/topo.php e includes/rodape.php (layout)
 
+require_once __DIR__ . '/includes/push.php';
 require_once __DIR__ . '/includes/sessao.php';
 require_once __DIR__ . '/includes/util.php';
 require_once __DIR__ . '/regras.php';
@@ -44,6 +45,8 @@ function voltar(int $depId, int $eventoId, string $tipo, array $mensagens): void
     header('Location: ' . $url);
     exit;
 }
+
+$diasSemanaCurtos = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 // ---------------------------------------------------------------
 // 1) Departamentos que este usuário pode gerenciar
@@ -148,7 +151,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // Identifica os usuários que receberão o aviso de nova escala
         $stmtUser = $pdo->prepare(
-            "SELECT DISTINCT es.usuario_id 
+            "SELECT DISTINCT es.usuario_id
                FROM escalas es
                JOIN eventos ev ON ev.id = es.evento_id
               WHERE es.departamento_id = ? AND es.status = 'RASCUNHO'
@@ -188,7 +191,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
-        voltar($depId, 0, 'sucesso', ["Escala publicada ($total pessoa(s)). E-mails de notificação enviados."]);
+        if (function_exists('enviarPushUsuario')) {
+            foreach ($usuariosNotificar as $uid) {
+                try {
+                    enviarPushUsuario(
+                        $pdo,
+                        (int) $uid,
+                        'Novas Escalas',
+                        'Você possui novas escalas disponíveis no sistema.'
+                    );
+                } catch (\Throwable $e) {
+                    error_log('[PUSH] ' . $e->getMessage());
+                }
+            }
+        }
+
+        voltar($depId, 0, 'sucesso', ["Escala publicada ($total pessoa(s)). Notificações enviadas."]);
     }
 
     // ===== Ações que precisam de um evento futuro =====
@@ -320,24 +338,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->prepare(
                 "INSERT INTO escalas (evento_id, departamento_id, usuario_id, funcao, status)
                  VALUES (?, ?, ?, ?, 'RASCUNHO')"
-            )->execute([$eventoId, $depId, $voluntarioId, $funcao !== '' ? $funcao : null]);
+            )->execute([
+                $eventoId,
+                $depId,
+                $voluntarioId,
+                $funcao !== '' ? $funcao : null
+            ]);
+
             $novoId = (int) $pdo->lastInsertId();
 
-            registrarAuditoria($pdo, (int) $usuario['id'], 'ESCALA_ADICIONADA', 'escalas', $novoId, [
-                'evento_id'       => $eventoId,
-                'departamento_id' => $depId,
-                'usuario_id'      => $voluntarioId,
-                'funcao'          => $funcao,
-            ]);
+            registrarAuditoria(
+                $pdo,
+                (int) $usuario['id'],
+                'ESCALA_ADICIONADA',
+                'escalas',
+                $novoId,
+                [
+                    'evento_id'       => $eventoId,
+                    'departamento_id' => $depId,
+                    'usuario_id'      => $voluntarioId,
+                    'funcao'          => $funcao,
+                ]
+            );
 
             $pdo->commit();
         } catch (PDOException $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
+
             if ($e->getCode() === '23000') {
-                voltar($depId, $eventoId, 'erro', [$membro['nome'] . ' já está escalado(a) neste evento.']);
+                voltar(
+                    $depId,
+                    $eventoId,
+                    'erro',
+                    [$membro['nome'] . ' já está escalado(a) neste evento.']
+                );
             }
+
             throw $e;
         }
 
@@ -413,6 +451,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->commit();
 
+            if ($total > 0 && function_exists('enviarPushUsuario')) {
+                foreach ($usuariosNotificar as $uid) {
+                    try {
+                        enviarPushUsuario(
+                            $pdo,
+                            (int) $uid,
+                            'Nova Escala',
+                            'Você possui novas escalas disponíveis no sistema.'
+                        );
+                    } catch (\Throwable $e) {
+                        error_log('[PUSH] ' . $e->getMessage());
+                    }
+                }
+            }
+
             // Dispara e-mails de notificação
             if ($total > 0 && function_exists('notificarUsuarioPorEmail')) {
                 foreach ($usuariosNotificar as $uid) {
@@ -424,7 +477,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     );
                 }
             }
-
         } catch (PDOException $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -435,7 +487,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($total === 0) {
             voltar($depId, $eventoId, 'erro', ['Não há ninguém em rascunho para publicar.']);
         }
-        voltar($depId, $eventoId, 'sucesso', ["Escala publicada ($total pessoa(s)). E-mails enviados."]);
+        voltar($depId, $eventoId, 'sucesso', ["Escala publicada ($total pessoa(s)). Notificações enviadas."]);
     }
 
     voltar($depId, $eventoId, 'erro', ['Ação inválida.']);
@@ -515,331 +567,536 @@ if ($dep && $evento) {
     }
 }
 
-$temRascunho = false;
+$totalRascunhosEvento = 0;
 foreach ($escalados as $linha) {
     if ($linha['status'] === 'RASCUNHO') {
-        $temRascunho = true;
+        $totalRascunhosEvento++;
     }
 }
+$temRascunho = $totalRascunhosEvento > 0;
 
-$classeStatus = [
-    'RASCUNHO' => 'secondary',
-    'ENVIADA'  => 'primary',
-    'ACEITA'   => 'success',
+$rotuloStatus = [
+    'RASCUNHO' => ['texto' => 'Rascunho',   'classe' => 'secondary'],
+    'ENVIADA'  => ['texto' => 'Enviada',    'classe' => 'primary'],
+    'ACEITA'   => ['texto' => 'Confirmada', 'classe' => 'success'],
 ];
 
 $periodoInicio = $iaResultado['inicio'] ?? date('Y-m-d');
 $periodoFim    = $iaResultado['fim'] ?? date('Y-m-d', strtotime('+30 days'));
+$abrirPainelIA = $iaResultado !== null;
 
 $tituloPagina = 'Montar escala';
 include __DIR__ . '/includes/topo.php';
 ?>
 
-<h1 class="h3 mb-3">Montar escala</h1>
+<style>
+    .card-kosmos {
+        background: rgba(255, 255, 255, 0.98);
+        box-shadow: 0 14px 34px rgba(0, 0, 0, 0.36);
+    }
+
+    .lista-eventos-scroll {
+        max-height: 68vh;
+        overflow-y: auto;
+    }
+
+    .item-evento-lista {
+        border: 1px solid #e2e8f0;
+        background-color: #f8fafc;
+        color: #1e293b;
+        transition: all 0.15s ease;
+    }
+    .item-evento-lista:hover {
+        background-color: #ffffff;
+        border-color: #93c5fd;
+    }
+    .item-evento-lista.ativo {
+        background-color: #eff6ff;
+        border-color: #0d6efd;
+        box-shadow: 0 4px 12px rgba(13, 110, 253, 0.14);
+    }
+
+    .bloco-secao-interna {
+        background-color: #f8fafc;
+        border: 1px solid #e2e8f0;
+    }
+
+    .item-lista-escala {
+        background-color: #ffffff;
+        border: 1px solid #e2e8f0;
+    }
+</style>
+
+<!-- Cabeçalho -->
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h1 class="h3 fw-bold text-white mb-1 texto-sombra-fundo">Montar escala</h1>
+        <p class="text-light small mb-0 texto-sombra-fundo">
+            Defina vagas, gere sugestões com IA ou escale voluntários manualmente.
+        </p>
+    </div>
+
+    <?php if ($dep): ?>
+        <button
+            type="button"
+            class="btn btn-light btn-sm rounded-3 fw-semibold shadow-sm d-inline-flex align-items-center gap-2"
+            data-bs-toggle="collapse"
+            data-bs-target="#painel-ia-periodo"
+            aria-expanded="<?= $abrirPainelIA ? 'true' : 'false' ?>"
+            aria-controls="painel-ia-periodo"
+        >
+            <svg class="text-primary" xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M7.657 6.247c.11-.33.576-.33.686 0l.645 1.937a2.89 2.89 0 0 0 1.829 1.828l1.936.645c.33.11.33.576 0 .686l-1.937.645a2.89 2.89 0 0 0-1.828 1.829l-.645 1.936a.361.361 0 0 1-.686 0l-.645-1.937a2.89 2.89 0 0 0-1.828-1.828l-1.937-.645a.361.361 0 0 1 0-.686l1.937-.645a2.89 2.89 0 0 0 1.828-1.828z"/>
+            </svg>
+            <span>IA e Publicação por Período</span>
+        </button>
+    <?php endif; ?>
+</div>
 
 <?php if (!$departamentos): ?>
 
-    <div class="alert alert-warning">
+    <div class="alert alert-warning rounded-4 shadow">
         Você ainda não é líder de nenhum departamento. Peça ao administrador para
         marcar você como líder.
     </div>
 
 <?php else: ?>
 
-    <form method="GET" class="row g-2 mb-4">
-        <div class="col-12 col-md-6">
-            <select name="dep" class="form-select" required>
-                <option value="">Escolha o departamento</option>
-                <?php foreach ($departamentos as $d): ?>
-                    <option value="<?= (int) $d['id'] ?>" <?= $dep && (int) $d['id'] === $depId ? 'selected' : '' ?>>
-                        <?= e($d['nome']) ?> (<?= e($d['igreja_nome']) ?>)
-                    </option>
-                <?php endforeach; ?>
-            </select>
+    <!-- Seletor de Departamento -->
+    <div class="card border-0 rounded-4 card-kosmos mb-4">
+        <div class="card-body p-3">
+            <form method="GET" class="row g-2 align-items-center">
+                <div class="col-12 col-md-8 col-lg-6">
+                    <label for="select-dep" class="form-label text-uppercase text-secondary fw-semibold mb-1" style="font-size: 0.7rem; letter-spacing: 0.05em;">
+                        Departamento
+                    </label>
+                    <select id="select-dep" name="dep" class="form-select rounded-3" onchange="this.form.submit()" required>
+                        <option value="">Escolha o departamento...</option>
+                        <?php foreach ($departamentos as $d): ?>
+                            <option value="<?= (int) $d['id'] ?>" <?= $dep && (int) $d['id'] === $depId ? 'selected' : '' ?>>
+                                <?= e($d['nome']) ?> (<?= e($d['igreja_nome']) ?>)
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-12 col-md-auto align-self-end">
+                    <button type="submit" class="btn btn-primary rounded-3 w-100">Carregar eventos</button>
+                </div>
+            </form>
         </div>
-        <div class="col-auto">
-            <button type="submit" class="btn btn-outline-primary">Ver eventos</button>
-        </div>
-    </form>
+    </div>
 
     <?php if ($dep): ?>
 
-        <!-- Painel IA -->
-        <div class="card mb-4 border-primary">
-            <div class="card-body">
-                <h2 class="h5">Gerar rascunho com IA</h2>
-                <p class="small text-muted mb-3">
-                    1) Defina as vagas de cada evento (ao escolher um evento, mais abaixo).
-                    2) Escolha o período e peça o rascunho. 3) Revise, ajuste e publique.
-                </p>
-
-                <?php if (!iaConfigurada()): ?>
-                    <div class="alert alert-warning mb-0">
-                        A IA ainda não foi configurada. Falta a chave no arquivo de configuração do sistema.
-                    </div>
-                <?php else: ?>
-                    <form method="POST" class="row g-2">
-                        <?= csrfCampo() ?>
-                        <input type="hidden" name="acao" value="gerar_ia">
-                        <input type="hidden" name="dep" value="<?= $depId ?>">
-
-                        <div class="col-6 col-md-3">
-                            <label class="form-label" for="ia_inicio">De</label>
-                            <input type="date" class="form-control" id="ia_inicio" name="data_inicio"
-                                   value="<?= e($periodoInicio) ?>" required>
+        <!-- Painel IA e Publicação em Lote (recolhível para economizar tela no celular) -->
+        <div class="collapse <?= $abrirPainelIA ? 'show' : '' ?> mb-4" id="painel-ia-periodo">
+            <div class="card border-0 rounded-4 card-kosmos">
+                <div class="card-body p-4">
+                    <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                        <div>
+                            <h2 class="h5 fw-bold text-dark mb-1">Gerar rascunho com IA</h2>
+                            <p class="small text-secondary mb-0">
+                                1) Defina as vagas de cada evento abaixo.
+                                2) Escolha o período e peça o rascunho. 3) Revise e publique.
+                            </p>
                         </div>
-                        <div class="col-6 col-md-3">
-                            <label class="form-label" for="ia_fim">Até</label>
-                            <input type="date" class="form-control" id="ia_fim" name="data_fim"
-                                   value="<?= e($periodoFim) ?>" required>
-                        </div>
-                        <div class="col-12">
-                            <label class="form-label" for="ia_pedido">Pedido para a IA (opcional)</label>
-                            <textarea class="form-control" id="ia_pedido" name="pedido" rows="2" maxlength="500"
-                                      placeholder="Ex.: evite repetir quem serviu no último mês; procure alternar os cultos de domingo."></textarea>
-                        </div>
-                        <div class="col-12">
-                            <button type="submit" class="btn btn-primary"
-                                    data-enviando="A IA está montando o rascunho...">
-                                Gerar rascunho com IA
-                            </button>
-                        </div>
-                    </form>
-                <?php endif; ?>
-
-                <hr>
-
-                <form method="POST" class="row g-2 align-items-end">
-                    <?= csrfCampo() ?>
-                    <input type="hidden" name="acao" value="publicar_periodo">
-                    <input type="hidden" name="dep" value="<?= $depId ?>">
-                    <div class="col-6 col-md-3">
-                        <label class="form-label" for="pub_inicio">Publicar rascunhos de</label>
-                        <input type="date" class="form-control" id="pub_inicio" name="data_inicio"
-                               value="<?= e($periodoInicio) ?>" required>
+                        <button type="button" class="btn-close" data-bs-toggle="collapse" data-bs-target="#painel-ia-periodo" aria-label="Fechar"></button>
                     </div>
-                    <div class="col-6 col-md-3">
-                        <label class="form-label" for="pub_fim">até</label>
-                        <input type="date" class="form-control" id="pub_fim" name="data_fim"
-                               value="<?= e($periodoFim) ?>" required>
-                    </div>
-                    <div class="col-auto">
-                        <button type="submit" class="btn btn-success"
-                                data-confirma="Publicar para os voluntários TODOS os rascunhos deste período?">
-                            Publicar período
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
 
-        <div class="row g-4">
-
-            <!-- Coluna 1: Lista de Eventos -->
-            <div class="col-12 col-lg-4">
-                <h2 class="h5">Próximos eventos</h2>
-
-                <?php if (!$eventos): ?>
-                    <p class="text-muted">Nenhum evento futuro cadastrado para esta igreja.</p>
-                <?php else: ?>
-                    <div class="list-group">
-                        <?php foreach ($eventos as $ev): ?>
-                            <a class="list-group-item list-group-item-action <?= $evento && (int) $ev['id'] === $eventoId ? 'active' : '' ?>"
-                               href="lider_escalas.php?dep=<?= $depId ?>&evento=<?= (int) $ev['id'] ?>">
-                                <div class="d-flex justify-content-between">
-                                    <strong><?= e($ev['nome']) ?></strong>
-                                    <span class="badge bg-light text-dark">
-                                        <?= (int) $ev['total'] ?><?= (int) $ev['vagas'] > 0 ? ' / ' . (int) $ev['vagas'] : '' ?>
-                                    </span>
-                                </div>
-                                <small>
-                                    <?= e(dataBR($ev['data'])) ?>,
-                                    <?= e(substr($ev['hora_inicio'], 0, 5)) ?> às
-                                    <?= e(substr($ev['hora_fim'], 0, 5)) ?>
-                                </small>
-                            </a>
-                        <?php endforeach; ?>
-                    </div>
-                <?php endif; ?>
-            </div>
-
-            <!-- Coluna 2: Detalhes do Evento -->
-            <div class="col-12 col-lg-8">
-                <?php if (!$evento): ?>
-                    <p class="text-muted">Escolha um evento ao lado para definir as vagas e montar a escala.</p>
-                <?php else: ?>
-                    <h2 class="h5">
-                        <?= e($evento['nome']) ?>
-                        <small class="text-muted">
-                            em <?= e(dataBR($evento['data'])) ?>,
-                            <?= e(substr($evento['hora_inicio'], 0, 5)) ?>
-                        </small>
-                    </h2>
-
-                    <!-- Vagas -->
-                    <h3 class="h6 mt-3">Vagas deste evento</h3>
-                    <?php if (!$vagasEvento): ?>
-                        <p class="text-muted small">Nenhuma vaga definida.</p>
-                    <?php else: ?>
-                        <div class="table-responsive">
-                            <table class="table table-sm align-middle">
-                                <thead>
-                                    <tr><th>Função</th><th>Vagas</th><th>Faltam</th><th></th></tr>
-                                </thead>
-                                <tbody>
-                                <?php foreach ($vagasEvento as $v): ?>
-                                    <tr>
-                                        <td><?= e($v['funcao'] !== '' ? $v['funcao'] : 'Qualquer função') ?></td>
-                                        <td><?= (int) $v['quantidade'] ?></td>
-                                        <td><?= (int) ($faltamPorVaga[(int) $v['id']] ?? 0) ?></td>
-                                        <td class="text-end">
-                                            <form method="POST" class="d-inline">
-                                                <?= csrfCampo() ?>
-                                                <input type="hidden" name="acao" value="vaga_remover">
-                                                <input type="hidden" name="dep" value="<?= $depId ?>">
-                                                <input type="hidden" name="evento" value="<?= $eventoId ?>">
-                                                <input type="hidden" name="vaga_id" value="<?= (int) $v['id'] ?>">
-                                                <button type="submit" class="btn btn-sm btn-outline-danger"
-                                                        data-confirma="Remover esta vaga?">Remover</button>
-                                            </form>
-                                        </td>
-                                    </tr>
+                    <?php if (!empty($iaResultado['nao_resolvidos'])): ?>
+                        <div class="alert alert-warning small rounded-3 mt-3 mb-3">
+                            <strong>Observações da IA:</strong>
+                            <ul class="mb-0 mt-1 ps-3">
+                                <?php foreach ($iaResultado['nao_resolvidos'] as $item): ?>
+                                    <li><?= e(is_string($item) ? $item : json_encode($item, JSON_UNESCAPED_UNICODE)) ?></li>
                                 <?php endforeach; ?>
-                                </tbody>
-                            </table>
+                            </ul>
                         </div>
                     <?php endif; ?>
 
-                    <form method="POST" class="row g-2 mb-2">
+                    <?php if (!iaConfigurada()): ?>
+                        <div class="alert alert-warning rounded-3 mt-3 mb-0">
+                            A IA ainda não foi configurada. Falta a chave no arquivo de configuração do sistema.
+                        </div>
+                    <?php else: ?>
+                        <form method="POST" class="row g-2 mt-2">
+                            <?= csrfCampo() ?>
+                            <input type="hidden" name="acao" value="gerar_ia">
+                            <input type="hidden" name="dep" value="<?= $depId ?>">
+
+                            <div class="col-6 col-md-3">
+                                <label class="form-label small fw-semibold text-secondary" for="ia_inicio">De</label>
+                                <input type="date" class="form-control rounded-3" id="ia_inicio" name="data_inicio"
+                                       value="<?= e($periodoInicio) ?>" required>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <label class="form-label small fw-semibold text-secondary" for="ia_fim">Até</label>
+                                <input type="date" class="form-control rounded-3" id="ia_fim" name="data_fim"
+                                       value="<?= e($periodoFim) ?>" required>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label small fw-semibold text-secondary" for="ia_pedido">Pedido para a IA (opcional)</label>
+                                <textarea class="form-control rounded-3" id="ia_pedido" name="pedido" rows="2" maxlength="500"
+                                          placeholder="Ex.: evite repetir quem serviu no último mês; procure alternar os cultos de domingo."></textarea>
+                            </div>
+                            <div class="col-12">
+                                <button type="submit" class="btn btn-primary rounded-3 fw-semibold"
+                                        data-enviando="A IA está montando o rascunho...">
+                                    Gerar rascunho com IA
+                                </button>
+                            </div>
+                        </form>
+                    <?php endif; ?>
+
+                    <hr class="my-4">
+
+                    <h3 class="h6 fw-bold text-dark mb-2">Publicar todos os rascunhos de um período</h3>
+                    <form method="POST" class="row g-2 align-items-end">
                         <?= csrfCampo() ?>
-                        <input type="hidden" name="acao" value="vaga_adicionar">
+                        <input type="hidden" name="acao" value="publicar_periodo">
                         <input type="hidden" name="dep" value="<?= $depId ?>">
-                        <input type="hidden" name="evento" value="<?= $eventoId ?>">
-                        <div class="col-12 col-md-5">
-                            <input type="text" name="funcao_vaga" class="form-control" maxlength="80"
-                                   list="funcoes-dep" placeholder="Função (vazio = qualquer)">
-                            <datalist id="funcoes-dep">
-                                <?php foreach ($funcoesDoDep as $f): ?>
-                                    <option value="<?= e($f) ?>"></option>
-                                <?php endforeach; ?>
-                            </datalist>
+                        <div class="col-6 col-md-3">
+                            <label class="form-label small fw-semibold text-secondary" for="pub_inicio">De</label>
+                            <input type="date" class="form-control rounded-3" id="pub_inicio" name="data_inicio"
+                                   value="<?= e($periodoInicio) ?>" required>
                         </div>
                         <div class="col-6 col-md-3">
-                            <input type="number" name="quantidade" class="form-control" min="1" max="20" value="1" placeholder="Vagas" required>
+                            <label class="form-label small fw-semibold text-secondary" for="pub_fim">Até</label>
+                            <input type="date" class="form-control rounded-3" id="pub_fim" name="data_fim"
+                                   value="<?= e($periodoFim) ?>" required>
                         </div>
-                        <div class="col-6 col-md-4">
-                            <button type="submit" class="btn btn-outline-secondary w-100">Salvar vaga</button>
+                        <div class="col-12 col-md-auto">
+                            <button type="submit" class="btn btn-success rounded-3 fw-semibold w-100"
+                                    data-confirma="Publicar para os voluntários TODOS os rascunhos deste período?">
+                                Publicar período
+                            </button>
                         </div>
                     </form>
+                </div>
+            </div>
+        </div>
 
-                    <div class="d-flex gap-2 mb-4">
-                        <form method="POST" class="d-inline">
-                            <?= csrfCampo() ?>
-                            <input type="hidden" name="acao" value="vagas_copiar">
-                            <input type="hidden" name="dep" value="<?= $depId ?>">
-                            <input type="hidden" name="evento" value="<?= $eventoId ?>">
-                            <button type="submit" class="btn btn-sm btn-outline-info"
-                                    data-confirma="Copiar vagas para próximos eventos?">
-                                Copiar vagas para próximos "<?= e($evento['nome']) ?>"
-                            </button>
-                        </form>
-                        <form method="POST" class="d-inline">
-                            <?= csrfCampo() ?>
-                            <input type="hidden" name="acao" value="vagas_remover_copias">
-                            <input type="hidden" name="dep" value="<?= $depId ?>">
-                            <input type="hidden" name="evento" value="<?= $eventoId ?>">
-                            <button type="submit" class="btn btn-sm btn-outline-danger"
-                                    data-confirma="Desfazer cópia nos outros eventos?">
-                                Desfazer cópias
-                            </button>
-                        </form>
-                    </div>
+        <div class="row g-4 align-items-start">
 
-                    <!-- Escalar manualmente -->
-                    <h3 class="h6 mt-4">Escalar pessoa manualmente</h3>
-                    <form method="POST" class="row g-2 mb-4">
-                        <?= csrfCampo() ?>
-                        <input type="hidden" name="acao" value="adicionar">
-                        <input type="hidden" name="dep" value="<?= $depId ?>">
-                        <input type="hidden" name="evento" value="<?= $eventoId ?>">
-
-                        <div class="col-12 col-md-6">
-                            <select name="usuario_id" class="form-select" required>
-                                <option value="">Escolha a pessoa...</option>
-                                <?php foreach ($disponiveis as $disp): ?>
-                                    <option value="<?= (int) $disp['id'] ?>">
-                                        <?= e($disp['nome']) ?> <?= !empty($disp['funcao']) ? '(' . e($disp['funcao']) . ')' : '' ?>
-                                    </option>
-                                <?php endforeach; ?>
-                            </select>
+            <!-- Coluna 1: Lista de Eventos -->
+            <div class="col-12 col-lg-4" id="coluna-lista-eventos">
+                <div class="card border-0 rounded-4 card-kosmos">
+                    <div class="card-body p-3 p-sm-4">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h2 class="h5 fw-bold text-dark mb-0">Próximos eventos</h2>
+                            <span class="badge bg-primary-subtle text-primary rounded-pill"><?= count($eventos) ?></span>
                         </div>
-                        <div class="col-12 col-md-4">
-                            <input type="text" name="funcao" class="form-control" maxlength="80" placeholder="Função específica (opcional)">
-                        </div>
-                        <div class="col-12 col-md-2">
-                            <button type="submit" class="btn btn-primary w-100">Adicionar</button>
-                        </div>
-                    </form>
 
-                    <!-- Pessoas escaladas -->
-                    <h3 class="h6 mt-4">Pessoas na escala deste evento</h3>
-                    <?php if (!$escalados): ?>
-                        <p class="text-muted">Ninguém na escala deste evento ainda.</p>
-                    <?php else: ?>
-                        <div class="table-responsive">
-                            <table class="table table-striped align-middle">
-                                <thead>
-                                    <tr>
-                                        <th>Nome</th>
-                                        <th>Função</th>
-                                        <th>Status</th>
-                                        <th></th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <?php foreach ($escalados as $esc): ?>
-                                        <tr>
-                                            <td><?= e($esc['nome']) ?></td>
-                                            <td><?= e($esc['funcao'] ?: 'Geral') ?></td>
-                                            <td>
-                                                <span class="badge bg-<?= e($classeStatus[$esc['status']] ?? 'secondary') ?>">
-                                                    <?= e($esc['status']) ?>
+                        <?php if (!$eventos): ?>
+                            <div class="p-3 rounded-3 bg-light text-center text-secondary small">
+                                Nenhum evento futuro cadastrado para esta igreja.
+                            </div>
+                        <?php else: ?>
+                            <div class="d-flex flex-column gap-2 lista-eventos-scroll pe-1">
+                                <?php foreach ($eventos as $ev): ?>
+                                    <?php
+                                    $selecionado = $evento && (int) $ev['id'] === $eventoId;
+                                    $urlEvento   = $selecionado
+                                        ? 'lider_escalas.php?dep=' . $depId
+                                        : 'lider_escalas.php?dep=' . $depId . '&evento=' . (int) $ev['id'];
+                                    $totalEsc    = (int) $ev['total'];
+                                    $totalVagas  = (int) $ev['vagas'];
+                                    $diaCurto    = $diasSemanaCurtos[(int) date('w', strtotime($ev['data']))];
+
+                                    $badgeVagasClasse = 'bg-white text-dark border';
+                                    if ($totalVagas > 0) {
+                                        $badgeVagasClasse = $totalEsc >= $totalVagas
+                                            ? 'bg-success-subtle text-success border border-success-subtle'
+                                            : 'bg-warning-subtle text-dark border border-warning-subtle';
+                                    }
+                                    ?>
+                                    <a class="text-decoration-none p-3 rounded-3 item-evento-lista <?= $selecionado ? 'ativo' : '' ?>"
+                                       href="<?= e($urlEvento) ?>"
+                                       title="<?= $selecionado ? 'Clique novamente para fechar este evento' : 'Clique para abrir este evento' ?>">
+                                        <div class="d-flex justify-content-between align-items-start gap-2">
+                                            <strong class="text-dark"><?= e($ev['nome']) ?></strong>
+                                            <div class="d-flex align-items-center gap-1 flex-shrink-0">
+                                                <span class="badge rounded-pill <?= $badgeVagasClasse ?> text-nowrap">
+                                                    <?= $totalEsc ?><?= $totalVagas > 0 ? ' / ' . $totalVagas : ' esc.' ?>
                                                 </span>
-                                            </td>
-                                            <td class="text-end">
-                                                <form method="POST" class="d-inline">
+                                                <?php if ($selecionado): ?>
+                                                    <span class="badge rounded-pill bg-primary text-white" aria-label="Fechar evento">&times;</span>
+                                                <?php endif; ?>
+                                            </div>
+                                        </div>
+                                        <div class="d-flex justify-content-between align-items-center gap-2 mt-1">
+                                            <div class="small text-secondary">
+                                                <?= e(dataBR($ev['data'])) ?> (<?= e($diaCurto) ?>) ·
+                                                <?= e(substr($ev['hora_inicio'], 0, 5)) ?> às <?= e(substr($ev['hora_fim'], 0, 5)) ?>
+                                            </div>
+                                            <?php if ($selecionado): ?>
+                                                <span class="text-primary fw-semibold" style="font-size: 0.72rem;">Toque para fechar</span>
+                                            <?php endif; ?>
+                                        </div>
+                                    </a>
+                                <?php endforeach; ?>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Coluna 2: Detalhes do Evento -->
+            <div class="col-12 col-lg-8" id="painel-detalhes-evento">
+                <div class="card border-0 rounded-4 card-kosmos">
+                    <div class="card-body p-3 p-sm-4">
+                        <?php if (!$evento): ?>
+                            <div class="py-5 text-center text-secondary">
+                                <div class="fw-semibold text-dark mb-1">Nenhum evento selecionado</div>
+                                <div class="small">Escolha um evento na lista ao lado para definir as vagas e montar a escala.</div>
+                            </div>
+                        <?php else: ?>
+                            <?php $diaEvento = $diasSemanaCurtos[(int) date('w', strtotime($evento['data']))]; ?>
+
+                            <!-- Cabeçalho do Evento Selecionado -->
+                            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 pb-3 mb-3 border-bottom">
+                                <div>
+                                    <h2 class="h4 fw-bold text-dark mb-1"><?= e($evento['nome']) ?></h2>
+                                    <div class="text-secondary small">
+                                        <strong><?= e(dataBR($evento['data'])) ?></strong> (<?= e($diaEvento) ?>) ·
+                                        <?= e(substr($evento['hora_inicio'], 0, 5)) ?> às <?= e(substr($evento['hora_fim'], 0, 5)) ?>
+                                    </div>
+                                </div>
+
+                                <div class="d-flex align-items-center gap-2">
+                                    <a href="#coluna-lista-eventos" class="btn btn-outline-secondary btn-sm rounded-3 d-lg-none">
+                                        Trocar evento
+                                    </a>
+                                    <a href="lider_escalas.php?dep=<?= $depId ?>" class="btn btn-outline-danger btn-sm rounded-3 d-inline-flex align-items-center gap-1" title="Fechar evento">
+                                        <span aria-hidden="true">&times;</span>
+                                        <span>Fechar</span>
+                                    </a>
+                                </div>
+                            </div>
+
+                            <!-- Destaque rápido para publicar rascunhos deste evento -->
+                            <?php if ($temRascunho): ?>
+                                <div class="alert alert-warning rounded-3 d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+                                    <div class="small text-dark">
+                                        Existem <strong><?= $totalRascunhosEvento ?></strong> pessoa(s) em <strong>rascunho</strong> aguardando publicação neste evento.
+                                    </div>
+                                    <form method="POST" class="mb-0">
+                                        <?= csrfCampo() ?>
+                                        <input type="hidden" name="acao" value="publicar">
+                                        <input type="hidden" name="dep" value="<?= $depId ?>">
+                                        <input type="hidden" name="evento" value="<?= $eventoId ?>">
+                                        <button type="submit" class="btn btn-success btn-sm rounded-3 fw-semibold px-3"
+                                                data-confirma="Publicar a escala deste evento para os voluntários?">
+                                            Publicar escala agora
+                                        </button>
+                                    </form>
+                                </div>
+                            <?php endif; ?>
+
+                            <!-- 1) Vagas deste evento -->
+                            <div class="p-3 rounded-4 bloco-secao-interna mb-4">
+                                <h3 class="h6 fw-bold text-dark mb-3">1. Vagas deste evento</h3>
+
+                                <?php if (!$vagasEvento): ?>
+                                    <p class="text-secondary small mb-3">Nenhuma vaga definida para este evento ainda.</p>
+                                <?php else: ?>
+                                    <div class="d-flex flex-column gap-2 mb-3">
+                                        <?php foreach ($vagasEvento as $v): ?>
+                                            <?php $faltam = (int) ($faltamPorVaga[(int) $v['id']] ?? 0); ?>
+                                            <div class="p-2 px-3 rounded-3 item-lista-escala d-flex justify-content-between align-items-center gap-2">
+                                                <div>
+                                                    <div class="fw-semibold text-dark small">
+                                                        <?= e($v['funcao'] !== '' ? $v['funcao'] : 'Qualquer função') ?>
+                                                    </div>
+                                                    <div class="d-flex flex-wrap gap-1 mt-1">
+                                                        <span class="badge bg-light text-dark border fw-normal">
+                                                            Vagas: <?= (int) $v['quantidade'] ?>
+                                                        </span>
+                                                        <span class="badge <?= $faltam > 0 ? 'bg-warning-subtle text-dark border border-warning-subtle' : 'bg-success-subtle text-success border border-success-subtle' ?> fw-normal">
+                                                            <?= $faltam > 0 ? 'Faltam: ' . $faltam : 'Completa' ?>
+                                                        </span>
+                                                    </div>
+                                                </div>
+
+                                                <form method="POST" class="flex-shrink-0">
+                                                    <?= csrfCampo() ?>
+                                                    <input type="hidden" name="acao" value="vaga_remover">
+                                                    <input type="hidden" name="dep" value="<?= $depId ?>">
+                                                    <input type="hidden" name="evento" value="<?= $eventoId ?>">
+                                                    <input type="hidden" name="vaga_id" value="<?= (int) $v['id'] ?>">
+                                                    <button type="submit" class="btn btn-sm btn-outline-danger rounded-3"
+                                                            data-confirma="Remover esta vaga?">Remover</button>
+                                                </form>
+                                            </div>
+                                        <?php endforeach; ?>
+                                    </div>
+                                <?php endif; ?>
+
+                                <form method="POST" class="row g-2 mb-3">
+                                    <?= csrfCampo() ?>
+                                    <input type="hidden" name="acao" value="vaga_adicionar">
+                                    <input type="hidden" name="dep" value="<?= $depId ?>">
+                                    <input type="hidden" name="evento" value="<?= $eventoId ?>">
+                                    <div class="col-12 col-md-5">
+                                        <input type="text" name="funcao_vaga" class="form-control form-control-sm rounded-3" maxlength="80"
+                                               list="funcoes-dep" placeholder="Função (vazio = qualquer)">
+                                        <datalist id="funcoes-dep">
+                                            <?php foreach ($funcoesDoDep as $f): ?>
+                                                <option value="<?= e($f) ?>"></option>
+                                            <?php endforeach; ?>
+                                        </datalist>
+                                    </div>
+                                    <div class="col-5 col-md-3">
+                                        <input type="number" name="quantidade" class="form-control form-control-sm rounded-3" min="1" max="20" value="1" placeholder="Vagas" required>
+                                    </div>
+                                    <div class="col-7 col-md-4">
+                                        <button type="submit" class="btn btn-outline-primary btn-sm rounded-3 w-100 fw-semibold">Salvar vaga</button>
+                                    </div>
+                                </form>
+
+                                <div class="d-flex flex-wrap gap-2">
+                                    <form method="POST" class="d-inline">
+                                        <?= csrfCampo() ?>
+                                        <input type="hidden" name="acao" value="vagas_copiar">
+                                        <input type="hidden" name="dep" value="<?= $depId ?>">
+                                        <input type="hidden" name="evento" value="<?= $eventoId ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-secondary rounded-3"
+                                                data-confirma="Copiar vagas para próximos eventos?">
+                                            Copiar vagas para próximos "<?= e($evento['nome']) ?>"
+                                        </button>
+                                    </form>
+                                    <form method="POST" class="d-inline">
+                                        <?= csrfCampo() ?>
+                                        <input type="hidden" name="acao" value="vagas_remover_copias">
+                                        <input type="hidden" name="dep" value="<?= $depId ?>">
+                                        <input type="hidden" name="evento" value="<?= $eventoId ?>">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger rounded-3"
+                                                data-confirma="Desfazer cópia nos outros eventos?">
+                                            Desfazer cópias
+                                        </button>
+                                    </form>
+                                </div>
+                            </div>
+
+                            <!-- 2) Escalar manualmente -->
+                            <div class="p-3 rounded-4 bloco-secao-interna mb-4">
+                                <h3 class="h6 fw-bold text-dark mb-3">2. Escalar pessoa manualmente</h3>
+                                <form method="POST" class="row g-2">
+                                    <?= csrfCampo() ?>
+                                    <input type="hidden" name="acao" value="adicionar">
+                                    <input type="hidden" name="dep" value="<?= $depId ?>">
+                                    <input type="hidden" name="evento" value="<?= $eventoId ?>">
+
+                                    <div class="col-12 col-md-6">
+                                        <select id="select-voluntario" name="usuario_id" class="form-select rounded-3" required>
+                                            <option value="">Escolha a pessoa...</option>
+                                            <?php foreach ($disponiveis as $disp): ?>
+                                                <option value="<?= (int) $disp['id'] ?>" data-funcao-padrao="<?= e($disp['funcao'] ?? '') ?>">
+                                                    <?= e($disp['nome']) ?> <?= !empty($disp['funcao']) ? '(' . e($disp['funcao']) . ')' : '' ?>
+                                                </option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                    </div>
+                                    <div class="col-12 col-md-4">
+                                        <input id="input-funcao-manual" type="text" name="funcao" class="form-control rounded-3" maxlength="80" list="funcoes-dep" placeholder="Função específica (opcional)">
+                                    </div>
+                                    <div class="col-12 col-md-2">
+                                        <button type="submit" class="btn btn-primary rounded-3 w-100 fw-semibold">Adicionar</button>
+                                    </div>
+                                </form>
+                            </div>
+
+                            <!-- 3) Pessoas escaladas -->
+                            <div>
+                                <div class="d-flex justify-content-between align-items-center mb-3">
+                                    <h3 class="h6 fw-bold text-dark mb-0">3. Pessoas na escala deste evento</h3>
+                                    <span class="badge bg-primary-subtle text-primary rounded-pill"><?= count($escalados) ?></span>
+                                </div>
+
+                                <?php if (!$escalados): ?>
+                                    <div class="p-4 rounded-3 bg-light text-center text-secondary small">
+                                        Ninguém na escala deste evento ainda.
+                                    </div>
+                                <?php else: ?>
+                                    <div class="d-flex flex-column gap-2">
+                                        <?php foreach ($escalados as $esc): ?>
+                                            <?php
+                                            $st = $rotuloStatus[$esc['status']] ?? [
+                                                'texto'  => $esc['status'],
+                                                'classe' => 'secondary'
+                                            ];
+                                            ?>
+                                            <div class="p-3 rounded-3 item-lista-escala d-flex justify-content-between align-items-center gap-2">
+                                                <div>
+                                                    <div class="fw-bold text-dark"><?= e($esc['nome']) ?></div>
+                                                    <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
+                                                        <span class="small text-secondary"><?= e($esc['funcao'] ?: 'Geral') ?></span>
+                                                        <span class="badge bg-<?= e($st['classe']) ?> rounded-pill">
+                                                            <?= e($st['texto']) ?>
+                                                        </span>
+                                                    </div>
+                                                </div>
+
+                                                <form method="POST" class="flex-shrink-0">
                                                     <?= csrfCampo() ?>
                                                     <input type="hidden" name="acao" value="remover">
                                                     <input type="hidden" name="dep" value="<?= $depId ?>">
                                                     <input type="hidden" name="evento" value="<?= $eventoId ?>">
                                                     <input type="hidden" name="escala_id" value="<?= (int) $esc['id'] ?>">
-                                                    <button type="submit" class="btn btn-sm btn-outline-danger"
+                                                    <button type="submit" class="btn btn-sm btn-outline-danger rounded-3"
                                                             data-confirma="Remover <?= e($esc['nome']) ?> da escala?">Remover</button>
                                                 </form>
-                                            </td>
-                                        </tr>
-                                    <?php endforeach; ?>
-                                </tbody>
-                            </table>
-                        </div>
+                                            </div>
+                                        <?php endforeach; ?>
+                                    </div>
 
-                        <?php if ($temRascunho): ?>
-                            <form method="POST" class="mt-3">
-                                <?= csrfCampo() ?>
-                                <input type="hidden" name="acao" value="publicar">
-                                <input type="hidden" name="dep" value="<?= $depId ?>">
-                                <input type="hidden" name="evento" value="<?= $eventoId ?>">
-                                <button type="submit" class="btn btn-success"
-                                        data-confirma="Publicar a escala deste evento para os voluntários?">
-                                    Publicar escala deste evento
-                                </button>
-                            </form>
+                                    <?php if ($temRascunho): ?>
+                                        <form method="POST" class="mt-3">
+                                            <?= csrfCampo() ?>
+                                            <input type="hidden" name="acao" value="publicar">
+                                            <input type="hidden" name="dep" value="<?= $depId ?>">
+                                            <input type="hidden" name="evento" value="<?= $eventoId ?>">
+                                            <button type="submit" class="btn btn-success rounded-3 fw-semibold w-100 py-2"
+                                                    data-confirma="Publicar a escala deste evento para os voluntários?">
+                                                Publicar escala deste evento (<?= $totalRascunhosEvento ?>)
+                                            </button>
+                                        </form>
+                                    <?php endif; ?>
+                                <?php endif; ?>
+                            </div>
                         <?php endif; ?>
-                    <?php endif; ?>
-                <?php endif; ?>
+                    </div>
+                </div>
             </div>
         </div>
     <?php endif; ?>
 <?php endif; ?>
+
+<script>
+(function () {
+    // No celular/tablet, rola automaticamente até o painel do evento ao selecioná-lo
+    <?php if ($evento): ?>
+    if (window.innerWidth < 992) {
+        const painelDetalhes = document.getElementById('painel-detalhes-evento');
+        if (painelDetalhes) {
+            painelDetalhes.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    }
+    <?php endif; ?>
+
+    // Sugere a função padrão da pessoa no campo opcional ao selecioná-la
+    const selectVoluntario = document.getElementById('select-voluntario');
+    const inputFuncaoManual = document.getElementById('input-funcao-manual');
+    if (selectVoluntario && inputFuncaoManual) {
+        selectVoluntario.addEventListener('change', function () {
+            const opcao = selectVoluntario.options[selectVoluntario.selectedIndex];
+            const padrao = opcao ? (opcao.getAttribute('data-funcao-padrao') || '') : '';
+            inputFuncaoManual.placeholder = padrao
+                ? 'Padrão: ' + padrao + ' (ou digite outra)'
+                : 'Função específica (opcional)';
+        });
+    }
+})();
+</script>
 
 <?php include __DIR__ . '/includes/rodape.php'; ?>
