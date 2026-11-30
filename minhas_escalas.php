@@ -1,27 +1,20 @@
 <?php
-// Tela do voluntário + Visão Geral com Responsáveis e Funções para Administradores.
 ini_set('display_errors', 1);
 ini_set('display_startup_errors', 1);
 error_reporting(E_ALL);
+
+
+
 
 require __DIR__ . '/includes/sessao.php';
 require_once __DIR__ . '/includes/auditoria.php';
 
 $usuario = exigirLogin();
 
-// Verifica perfil administrativo
 $ehAdmin = in_array($usuario['perfil'] ?? '', ['ADMIN_GERAL', 'ADMIN_IGREJA'], true);
 
-$diasSemana = [
-    'domingo', 'segunda-feira', 'terça-feira', 'quarta-feira',
-    'quinta-feira', 'sexta-feira', 'sábado'
-];
-
-$mesesCurtos = [
-    1 => 'JAN', 2 => 'FEV', 3 => 'MAR', 4 => 'ABR',
-    5 => 'MAI', 6 => 'JUN', 7 => 'JUL', 8 => 'AGO',
-    9 => 'SET', 10 => 'OUT', 11 => 'NOV', 12 => 'DEZ'
-];
+$diasSemana = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira',
+               'quinta-feira', 'sexta-feira', 'sábado'];
 
 function dataBR(string $data): string
 {
@@ -35,6 +28,7 @@ function gerarLinkGoogleAgenda(
     string $local = '',
     string $descricao = ''
 ): string {
+
     return 'https://calendar.google.com/calendar/render?action=TEMPLATE'
         . '&text=' . urlencode($titulo)
         . '&dates='
@@ -45,9 +39,9 @@ function gerarLinkGoogleAgenda(
         . '&details=' . urlencode($descricao);
 }
 
-// ---------------------------------------------------------------
-// Ação (POST): confirmar presença
-// ---------------------------------------------------------------
+
+
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrfVerificar();
 
@@ -95,9 +89,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $flash = $_SESSION['flash'] ?? null;
 unset($_SESSION['flash']);
 
-// ---------------------------------------------------------------
-// Dados da tela - Minhas Escalas (Voluntário)
-// ---------------------------------------------------------------
+
 $sqlBase = "SELECT es.id, es.funcao, es.status,
                    ev.nome AS evento, ev.data, ev.hora_inicio, ev.hora_fim,
                    d.nome AS departamento,
@@ -112,7 +104,6 @@ $sqlBase = "SELECT es.id, es.funcao, es.status,
              WHERE es.usuario_id = ?
                AND es.status IN ('ENVIADA', 'ACEITA')";
 
-// Próximas
 $stmt = $pdo->prepare(
     $sqlBase . ' AND TIMESTAMP(ev.data, ev.hora_fim) >= NOW()
                  ORDER BY ev.data, ev.hora_inicio'
@@ -120,15 +111,6 @@ $stmt = $pdo->prepare(
 $stmt->execute([$usuario['id']]);
 $proximas = $stmt->fetchAll();
 
-// Conta quantas escalas futuras ainda aguardam confirmação do voluntário
-$totalPendentes = 0;
-foreach ($proximas as $es) {
-    if ($es['status'] === 'ENVIADA') {
-        $totalPendentes++;
-    }
-}
-
-// Anteriores (as 10 mais recentes)
 $stmt = $pdo->prepare(
     $sqlBase . ' AND TIMESTAMP(ev.data, ev.hora_fim) < NOW()
                  ORDER BY ev.data DESC, ev.hora_inicio DESC
@@ -137,13 +119,11 @@ $stmt = $pdo->prepare(
 $stmt->execute([$usuario['id']]);
 $anteriores = $stmt->fetchAll();
 
-// ---------------------------------------------------------------
-// Dados da tela - Visão Geral (Apenas para ADMIN_GERAL e ADMIN_IGREJA)
-// ---------------------------------------------------------------
-$eventosAdmin = [];
-$responsaveis = [];
 
-if ($ehAdmin) {
+$eventosAdmin = [];
+$responsaveis = []; // [evento_id][] = ['pessoa' => 'Nome', 'papel' => 'Mídia']
+
+//if ($ehAdmin) {
     if (($usuario['perfil'] ?? '') === 'ADMIN_GERAL') {
         $stmtEv = $pdo->query(
             "SELECT e.id, e.nome, e.data, e.hora_inicio, e.hora_fim, i.nome AS igreja
@@ -187,11 +167,11 @@ if ($ehAdmin) {
             ];
         }
     }
-}
+//}
 
 $rotuloStatus = [
-    'ENVIADA' => ['texto' => 'Aguardando confirmação', 'classe' => 'warning text-dark', 'borda' => 'border-warning'],
-    'ACEITA'  => ['texto' => 'Confirmada',             'classe' => 'success',           'borda' => 'border-success'],
+    'ENVIADA' => ['texto' => 'Aguardando sua confirmação', 'classe' => 'warning'],
+    'ACEITA'  => ['texto' => 'Confirmada',                  'classe' => 'success'],
 ];
 
 $titulo = 'Minhas escalas';
@@ -199,7 +179,7 @@ include __DIR__ . '/includes/topo.php';
 ?>
 
 <style>
-    /* Fundo estrelado fixo e rolagem fluida no desktop e Android */
+    
     html, body {
         margin: 0;
         padding: 0;
@@ -226,7 +206,7 @@ include __DIR__ . '/includes/topo.php';
         pointer-events: none;
     }
 
-    /* Destaque escuro translúcido para a barra de navegação superior */
+    
     header, nav.navbar {
         position: relative;
         z-index: 1030;
@@ -250,7 +230,7 @@ include __DIR__ . '/includes/topo.php';
         color: #ffffff !important;
     }
 
-    /* Mantém itens de menu dropdown legíveis sobre fundo claro */
+    
     nav.navbar .dropdown-menu .dropdown-item {
         color: #212529 !important;
     }
@@ -279,7 +259,7 @@ include __DIR__ . '/includes/topo.php';
         text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
     }
 
-    /* Alerta superior para escalas pendentes de confirmação */
+    
     .alerta-pendencia-topo {
         background: rgba(255, 248, 225, 0.97);
         border: 1px solid rgba(255, 193, 7, 0.65);
@@ -288,7 +268,7 @@ include __DIR__ . '/includes/topo.php';
         box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
     }
 
-    /* Barra horizontal de ações com alto contraste sobre o céu estrelado */
+    
     .barra-acoes-rapidas {
         display: flex;
         flex-wrap: nowrap;
@@ -314,7 +294,7 @@ include __DIR__ . '/includes/topo.php';
         transform: translateY(-1px);
     }
 
-    /* Retângulo compacto do Aplicativo Kosmos */
+    
     .card-app-compacto {
         display: inline-flex;
         align-items: center;
@@ -328,12 +308,12 @@ include __DIR__ . '/includes/topo.php';
         box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
     }
 
-    /* Cartões principais com sombra elevada sobre o fundo escuro */
+   
     .card-escala {
         box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
     }
 
-    /* Bloco estilo calendário dentro do card da escala */
+    
     .bloco-data-escala {
         min-width: 54px;
         background-color: #f1f5f9;
@@ -343,7 +323,7 @@ include __DIR__ . '/includes/topo.php';
         line-height: 1.1;
     }
 
-    /* Abas Próximas / Anteriores */
+    
     .abas-escalas {
         background: rgba(255, 255, 255, 0.95);
         box-shadow: 0 8px 22px rgba(0, 0, 0, 0.3);
@@ -365,7 +345,7 @@ include __DIR__ . '/includes/topo.php';
     }
 </style>
 
-<!-- Fundo estrelado fixo -->
+
 <div class="fundo-estrelado" aria-hidden="true"></div>
 
 <div class="conteudo-sobre-fundo pb-4">
@@ -375,7 +355,7 @@ include __DIR__ . '/includes/topo.php';
         </div>
     <?php endif; ?>
 
-    <!-- Alerta no topo quando há escalas aguardando confirmação -->
+   
     <?php if ($totalPendentes > 0): ?>
         <div class="alert alerta-pendencia-topo rounded-3 d-flex flex-wrap align-items-center justify-content-between gap-2 py-2 px-3 mb-3" role="alert">
             <div class="d-flex align-items-center gap-2 small">
@@ -398,13 +378,13 @@ include __DIR__ . '/includes/topo.php';
         </div>
     <?php endif; ?>
 
-    <!-- Cabeçalho: Título + Saudação + Barra Horizontal de Ícones + Retângulo Compacto do App -->
+    
     <div class="d-flex flex-column flex-lg-row justify-content-between align-items-start gap-3 mb-4">
         <div class="w-100">
             <h1 class="h3 fw-bold text-white mb-1 texto-sombra-fundo">Minhas escalas</h1>
             <p class="text-light mb-3 texto-sombra-fundo">Olá, <strong><?= e($usuario['nome']) ?></strong>.</p>
 
-            <!-- Barra horizontal com ícones logo abaixo da saudação -->
+           
             <div class="barra-acoes-rapidas pb-1">
                 <a href="bloqueios.php" class="btn btn-sm rounded-3 shadow-sm d-inline-flex align-items-center gap-1">
                     <svg class="text-secondary" xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
@@ -436,7 +416,7 @@ include __DIR__ . '/includes/topo.php';
             </div>
         </div>
 
-        <!-- Retângulo compacto Aplicativo Kosmos -->
+       
         <div class="card-app-compacto flex-shrink-0">
             <div>
                 <div class="fw-bold text-dark small mb-0">Aplicativo Kosmos</div>
@@ -450,7 +430,7 @@ include __DIR__ . '/includes/topo.php';
         </div>
     </div>
 
-    <!-- Abas no topo da lista: Próximas e Anteriores (uma por vez) -->
+    
     <ul class="nav nav-pills p-1 rounded-3 d-inline-flex gap-1 mb-3 abas-escalas" role="tablist">
         <li class="nav-item" role="presentation">
             <button
@@ -478,12 +458,25 @@ include __DIR__ . '/includes/topo.php';
                 <span class="badge rounded-pill bg-secondary-subtle text-dark"><?= count($anteriores) ?></span>
             </button>
         </li>
+        <li class="nav-item" role="presentation">
+    <button
+        type="button"
+        class="nav-link d-inline-flex align-items-center gap-2"
+        id="tab-btn-geral"
+        data-aba-alvo="painel-geral"
+        role="tab"
+        aria-selected="false"
+    >
+        Escala geral
+        <span class="badge rounded-pill bg-secondary-subtle text-dark"><?= count($eventosAdmin) ?></span>
+    </button>
+</li>
     </ul>
 
-    <!-- Painel 1: Próximas Escalas -->
+    
     <div id="painel-proximas" class="painel-aba">
         <div id="area-exportar-escalas" class="rounded-3">
-            <!-- Cabeçalho exibido apenas ao gerar a imagem para compartilhar -->
+           
             <div id="cabecalho-imagem-escalas" class="d-none mb-3 pb-2 border-bottom">
                 <div class="fw-bold text-dark h5 mb-0">Minhas Escalas · Kosmos</div>
                 <div class="text-muted small">Voluntário: <?= e($usuario['nome']) ?></div>
@@ -526,7 +519,7 @@ include __DIR__ . '/includes/topo.php';
                             <div class="card h-100 bg-white border-0 border-start border-4 <?= e($rotulo['borda']) ?> rounded-3 card-escala">
                                 <div class="card-body d-flex flex-column justify-content-between">
                                     <div>
-                                        <!-- Topo do card: Bloco de Data + Título + Badge Status -->
+                                       
                                         <div class="d-flex align-items-start gap-3 mb-2">
                                             <div class="bloco-data-escala flex-shrink-0">
                                                 <div class="fw-bold fs-5 text-dark"><?= e($diaNumero) ?></div>
@@ -550,7 +543,7 @@ include __DIR__ . '/includes/topo.php';
                                             </div>
                                         </div>
 
-                                        <!-- Detalhes: Departamento, Função e Igreja -->
+                                        
                                         <p class="mb-3 text-muted small">
                                             <strong><?= e($es['departamento']) ?></strong>
                                             <?= !empty($es['funcao']) ? ' · ' . e($es['funcao']) : '' ?>
@@ -558,7 +551,7 @@ include __DIR__ . '/includes/topo.php';
                                         </p>
                                     </div>
 
-                                    <!-- Ações do voluntário (ocultas automaticamente ao salvar imagem) -->
+                                    
                                     <div class="d-flex flex-column gap-2 pt-2 border-top border-light-subtle" data-html2canvas-ignore="true">
                                         <?php if ($es['status'] === 'ENVIADA'): ?>
                                             <form method="POST" class="w-100">
@@ -596,7 +589,7 @@ include __DIR__ . '/includes/topo.php';
         </div>
     </div>
 
-    <!-- Painel 2: Escalas Anteriores -->
+    
     <div id="painel-anteriores" class="painel-aba d-none">
         <?php if (!$anteriores): ?>
             <div class="card border-0 bg-white rounded-4 card-escala">
@@ -625,118 +618,118 @@ include __DIR__ . '/includes/topo.php';
         <?php endif; ?>
     </div>
 
-    <?php if ($ehAdmin): ?>
-        <hr class="my-5 border-light opacity-25">
-        <section class="mb-4">
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                <h2 class="h5 fw-bold text-white mb-0 texto-sombra-fundo">Visão Geral de Eventos e Responsáveis</h2>
+    <div id="painel-geral" class="painel-aba d-none">
+    <section class="mb-4">
+        <?php if ($ehAdmin): ?>
+            <div class="d-flex justify-content-end mb-2">
                 <span class="badge bg-white text-dark shadow-sm">Acesso Administrativo</span>
             </div>
+        <?php endif; ?>
 
-            <?php if ($eventosAdmin): ?>
-                <!-- DESKTOP: Tabela tradicional com fundo branco sólido -->
-                <div class="table-responsive d-none d-md-block bg-white rounded-3 card-escala overflow-hidden">
-                    <table class="table table-striped table-bordered align-middle mb-0">
-                        <thead class="table-dark">
+        <?php if ($eventosAdmin): ?>
+
+            <div class="table-responsive d-none d-md-block bg-white rounded-3 card-escala overflow-hidden">
+                <table class="table table-striped table-bordered align-middle mb-0">
+                    <thead class="table-dark">
+                        <tr>
+                            <th>Data e Hora</th>
+                            <th>Evento</th>
+                            <?php if (($usuario['perfil'] ?? '') === 'ADMIN_GERAL'): ?>
+                                <th>Igreja</th>
+                            <?php endif; ?>
+                            <th>Escalados e Funções</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($eventosAdmin as $ev): ?>
+                            <?php $listaResp = $responsaveis[(int) $ev['id']] ?? []; ?>
                             <tr>
-                                <th>Data e Hora</th>
-                                <th>Evento</th>
+                                <td class="text-nowrap">
+                                    <strong><?= e(dataBR($ev['data'])) ?></strong><br>
+                                    <small class="text-muted">
+                                        <?= e(substr($ev['hora_inicio'], 0, 5)) ?> - <?= e(substr($ev['hora_fim'], 0, 5)) ?>
+                                    </small>
+                                </td>
+                                <td class="fw-semibold"><?= e($ev['nome']) ?></td>
                                 <?php if (($usuario['perfil'] ?? '') === 'ADMIN_GERAL'): ?>
-                                    <th>Igreja</th>
+                                    <td><?= e($ev['igreja']) ?></td>
                                 <?php endif; ?>
-                                <th>Escalados e Funções</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach ($eventosAdmin as $ev): ?>
-                                <?php $listaResp = $responsaveis[(int) $ev['id']] ?? []; ?>
-                                <tr>
-                                    <td class="text-nowrap">
-                                        <strong><?= e(dataBR($ev['data'])) ?></strong><br>
-                                        <small class="text-muted">
-                                            <?= e(substr($ev['hora_inicio'], 0, 5)) ?> - <?= e(substr($ev['hora_fim'], 0, 5)) ?>
-                                        </small>
-                                    </td>
-                                    <td class="fw-semibold"><?= e($ev['nome']) ?></td>
-                                    <?php if (($usuario['perfil'] ?? '') === 'ADMIN_GERAL'): ?>
-                                        <td><?= e($ev['igreja']) ?></td>
-                                    <?php endif; ?>
-                                    <td>
-                                        <?php if ($listaResp): ?>
-                                            <div class="d-flex flex-wrap gap-1">
-                                                <?php foreach ($listaResp as $item): ?>
-                                                    <span class="badge bg-light text-dark border fw-normal py-1 px-2">
-                                                        <strong><?= e($item['pessoa']) ?></strong> · <?= e($item['papel']) ?>
-                                                    </span>
-                                                <?php endforeach; ?>
-                                            </div>
-                                        <?php else: ?>
-                                            <span class="text-muted small">Ninguém escalado</span>
-                                        <?php endif; ?>
-                                    </td>
-                                </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
-
-                <!-- MOBILE (Android / iOS): Cartões verticais sem rolagem lateral -->
-                <div class="d-md-none d-flex flex-column gap-3">
-                    <?php foreach ($eventosAdmin as $ev): ?>
-                        <?php
-                        $listaResp = $responsaveis[(int) $ev['id']] ?? [];
-                        $diaEv     = $diasSemana[(int) date('w', strtotime($ev['data']))];
-                        ?>
-                        <div class="card bg-white border-0 rounded-3 card-escala">
-                            <div class="card-body">
-                                <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
-                                    <h3 class="h6 fw-bold text-dark mb-0"><?= e($ev['nome']) ?></h3>
-                                    <span class="badge bg-primary-subtle text-primary text-nowrap">
-                                        <?= e(dataBR($ev['data'])) ?>
-                                    </span>
-                                </div>
-
-                                <div class="text-muted small mb-2">
-                                    <span class="text-capitalize"><?= e($diaEv) ?></span> ·
-                                    <?= e(substr($ev['hora_inicio'], 0, 5)) ?> às <?= e(substr($ev['hora_fim'], 0, 5)) ?>
-                                    <?php if (($usuario['perfil'] ?? '') === 'ADMIN_GERAL'): ?>
-                                        · <strong><?= e($ev['igreja']) ?></strong>
-                                    <?php endif; ?>
-                                </div>
-
-                                <div class="pt-2 border-top border-light-subtle">
+                                <td>
                                     <?php if ($listaResp): ?>
                                         <div class="d-flex flex-wrap gap-1">
                                             <?php foreach ($listaResp as $item): ?>
-                                                <span class="badge bg-light text-dark border fw-normal text-wrap text-start py-1 px-2">
-                                                    <strong><?= e($item['pessoa']) ?></strong>
-                                                    <span class="text-muted">- <?= e($item['papel']) ?></span>
+                                                <span class="badge bg-light text-dark border fw-normal py-1 px-2">
+                                                    <strong><?= e($item['pessoa']) ?></strong> · <?= e($item['papel']) ?>
                                                 </span>
                                             <?php endforeach; ?>
                                         </div>
                                     <?php else: ?>
                                         <span class="text-muted small">Ninguém escalado</span>
                                     <?php endif; ?>
-                                </div>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="d-md-none d-flex flex-column gap-3">
+                <?php foreach ($eventosAdmin as $ev): ?>
+                    <?php
+                    $listaResp = $responsaveis[(int) $ev['id']] ?? [];
+                    $diaEv     = $diasSemana[(int) date('w', strtotime($ev['data']))];
+                    ?>
+                    <div class="card bg-white border-0 rounded-3 card-escala">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                                <h3 class="h6 fw-bold text-dark mb-0"><?= e($ev['nome']) ?></h3>
+                                <span class="badge bg-primary-subtle text-primary text-nowrap">
+                                    <?= e(dataBR($ev['data'])) ?>
+                                </span>
+                            </div>
+
+                            <div class="text-muted small mb-2">
+                                <span class="text-capitalize"><?= e($diaEv) ?></span> ·
+                                <?= e(substr($ev['hora_inicio'], 0, 5)) ?> às <?= e(substr($ev['hora_fim'], 0, 5)) ?>
+                                <?php if (($usuario['perfil'] ?? '') === 'ADMIN_GERAL'): ?>
+                                    · <strong><?= e($ev['igreja']) ?></strong>
+                                <?php endif; ?>
+                            </div>
+
+                            <div class="pt-2 border-top border-light-subtle">
+                                <?php if ($listaResp): ?>
+                                    <div class="d-flex flex-wrap gap-1">
+                                        <?php foreach ($listaResp as $item): ?>
+                                            <span class="badge bg-light text-dark border fw-normal text-wrap text-start py-1 px-2">
+                                                <strong><?= e($item['pessoa']) ?></strong>
+                                                <span class="text-muted">- <?= e($item['papel']) ?></span>
+                                            </span>
+                                        <?php endforeach; ?>
+                                    </div>
+                                <?php else: ?>
+                                    <span class="text-muted small">Ninguém escalado</span>
+                                <?php endif; ?>
                             </div>
                         </div>
-                    <?php endforeach; ?>
-                </div>
-            <?php else: ?>
-                <div class="card border-0 bg-white rounded-4 card-escala">
-                    <div class="card-body text-center py-3 text-muted small">
-                        Nenhum evento futuro cadastrado.
                     </div>
+                <?php endforeach; ?>
+            </div>
+
+        <?php else: ?>
+            <div class="card border-0 bg-white rounded-4 card-escala">
+                <div class="card-body text-center py-3 text-muted small">
+                    Nenhum evento futuro cadastrado.
                 </div>
-            <?php endif; ?>
-        </section>
-    <?php endif; ?>
+            </div>
+        <?php endif; ?>
+    </section>
+</div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 
 <script>
-// Alternância entre as abas Próximas e Anteriores
+
 (function () {
     const botoesAba = document.querySelectorAll('[data-aba-alvo]');
     const paineis = document.querySelectorAll('.painel-aba');
@@ -758,7 +751,7 @@ include __DIR__ . '/includes/topo.php';
     });
 })();
 
-// Ativa a aba Próximas e rola suavemente até a primeira escala pendente
+
 function irParaPrimeiraPendente() {
     const btnProximas = document.getElementById('tab-btn-proximas');
     if (btnProximas && !btnProximas.classList.contains('active')) {
@@ -771,7 +764,7 @@ function irParaPrimeiraPendente() {
     }
 }
 
-// Gerar imagem limpa apenas com as próximas escalas
+
 function baixarImagemEscalas() {
     const btnProximas = document.getElementById('tab-btn-proximas');
     if (btnProximas && !btnProximas.classList.contains('active')) {
